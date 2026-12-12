@@ -34,6 +34,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 		fail(c, 409, "扫描已结束或不在当前实例")
 	})
 	a.catalog(g)
+	a.shelf(g)
 	g.GET("/libraries", func(c *gin.Context) {
 		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
  CASE WHEN r.status='running' AND r.started_at < now()-interval '30 minutes' THEN 'failed' ELSE r.status END AS status,
@@ -217,6 +218,9 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = shelfLock(ctx, tx); e != nil {
+		return e
+	}
 	tag, e := tx.Exec(ctx, `UPDATE library_roots SET status='ready',scanned_at=now() WHERE id=$1 AND scan_id=$2::text::uuid`, id, token)
 	if e != nil {
 		return e
@@ -238,6 +242,10 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	if e != nil {
 		return e
 	}
+	_, e = tx.Exec(ctx, `UPDATE shelf_series t SET updated_at=now(),revision=revision+1 WHERE EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id LEFT JOIN scan_stage x ON x.p=s.relative_path WHERE e.series_id=t.id AND s.root_id=$1 AND (x.p IS NULL AND NOT s.missing OR x.p IS NOT NULL AND (s.stamp,s.digest,s.issue,s.missing) IS DISTINCT FROM (x.stamp,x.digest,x.issue,false)))`, id)
+	if e != nil {
+		return e
+	}
 	// Only relocate a source when its complete content hash is unique on both sides.
 	_, e = tx.Exec(ctx, `WITH old AS (SELECT id,relative_path,digest,count(*) OVER(PARTITION BY digest) AS copies FROM sources WHERE root_id=$1 AND digest<>'' AND encoding_hint=''), fresh AS (SELECT p,digest,count(*) OVER(PARTITION BY digest) AS copies FROM scan_stage WHERE digest<>'') UPDATE sources s SET relative_path=f.p FROM old o JOIN fresh f USING(digest) WHERE s.id=o.id AND o.copies=1 AND f.copies=1 AND NOT EXISTS(SELECT FROM scan_stage WHERE p=o.relative_path) AND NOT EXISTS(SELECT FROM sources WHERE root_id=$1 AND relative_path=f.p)`, id)
 	if e != nil {
@@ -253,6 +261,9 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	}
 	_, e = tx.Exec(ctx, `UPDATE sources SET missing=true WHERE root_id=$1 AND NOT missing AND NOT EXISTS(SELECT FROM scan_stage WHERE p=relative_path)`, id)
 	if e != nil {
+		return e
+	}
+	if e = syncShelf(ctx, tx); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)

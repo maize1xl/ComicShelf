@@ -78,16 +78,14 @@ function matches(b: Book) {
 }
 const rows = computed(() => [
   ...(tab.value === "全部" || tab.value === "待复核"
-    ? pending.value
-        .filter(matches)
-        .map((b) => ({
-          title: b.path.split("/").pop() || b.path,
-          books: [b],
-          pages: b.pages,
-          gaps: null,
-          review: true,
-          pending: true,
-        }))
+    ? pending.value.filter(matches).map((b) => ({
+        title: b.path.split("/").pop() || b.path,
+        books: [b],
+        pages: b.pages,
+        gaps: null,
+        review: true,
+        pending: true,
+      }))
     : []),
   ...filtered.value.map((s) => ({ ...s, pending: false })),
 ]);
@@ -261,9 +259,11 @@ async function save(reset = false) {
     <Teleport to="body"
       ><dialog ref="dialog" @close="editing = undefined">
         <form v-if="editing" @submit.prevent="save()">
-          <h2 class="text-xl font-bold">修正作品信息</h2>
+          <h2 class="text-xl font-bold">修正来源识别信息</h2>
           <p class="break-all">{{ editing.path }}</p>
-          <p>仅更新数据库。锁定后可恢复自动识别。</p>
+          <p>
+            仅更新数据库，重扫保留。已入书架的作品资料与归属保持不变，请在书架详情中编辑与整理。
+          </p>
           <div class="grid sm:grid-cols-2 gap-3 mt-4">
             <label v-for="[key, text] in fields" :key="key"
               >{{ text

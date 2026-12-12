@@ -154,6 +154,11 @@ func RenderWithEncoding(ctx context.Context, dir, source, format, entry string, 
 	return nil, fs.ErrNotExist
 }
 
+// Thumbnail validates and normalizes uploaded artwork without touching sources.
+func (s Spec) Thumbnail(ctx context.Context, r io.Reader, size int64) ([]byte, error) {
+	return s.thumbnail(ctx, r, size)
+}
+
 func (s Spec) thumbnail(ctx context.Context, r io.Reader, size int64) ([]byte, error) {
 	if size < 1 || size > maxCoverBytes {
 		return nil, ErrCoverLimit

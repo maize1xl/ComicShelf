@@ -76,6 +76,8 @@ func TestFoundation(t *testing.T) {
 	}
 	check("GET", "/health", "", 200)
 	const api = "/api/v1/"
+	check("GET", api+"shelf", "", 401)
+	check("PUT", api+"shelf/00000000-0000-0000-0000-000000000000", "{}", 401)
 	check("GET", api+"settings", "", 401)
 	check("GET", api+"sources/00000000-0000-0000-0000-000000000000/pages/1", "", 401)
 	check("GET", api+"libraries", "", 401)
@@ -117,6 +119,7 @@ func TestFoundation(t *testing.T) {
 		t.Fatal("administrator race")
 	}
 	testLibraries(t, check)
+	testShelf(t, p, check)
 	check("POST", api+"setup", creds(0), 409)
 	check("GET", api+"me", "", 200)
 	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`
@@ -129,6 +132,8 @@ func TestFoundation(t *testing.T) {
 	}
 	check("PUT", api+"settings", body, 409)
 	check("POST", api+"logout", "", 204)
+	check("GET", api+"shelf", "", 401)
+	check("PUT", api+"shelf/00000000-0000-0000-0000-000000000000", "{}", 401)
 	check("GET", api+"settings", "", 401)
 	p.Close()
 	again, err := open(ctx, u.String(), "")

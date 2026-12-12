@@ -56,7 +56,7 @@ export const useAdmin = defineStore("admin", {
       try {
         this.name = (await request<{ username: string }>("me")).username;
         this.saved = await request<Settings>("settings");
-        if (this.page !== "settings") this.page = "libraries";
+        if (this.page !== "settings") this.page = "shelf";
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
           this.$reset();

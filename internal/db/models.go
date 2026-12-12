@@ -42,22 +42,60 @@ type SettingsHistory struct {
 	ChangedAt pgtype.Timestamptz `json:"changed_at"`
 }
 
+type ShelfBook struct {
+	ID        pgtype.UUID        `json:"id"`
+	EditionID pgtype.UUID        `json:"edition_id"`
+	MatchKey  string             `json:"match_key"`
+	Number    string             `json:"number"`
+	Kind      string             `json:"kind"`
+	Position  float64            `json:"position"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type ShelfEdition struct {
+	ID        pgtype.UUID `json:"id"`
+	SeriesID  pgtype.UUID `json:"series_id"`
+	Name      string      `json:"name"`
+	Publisher string      `json:"publisher"`
+	Language  string      `json:"language"`
+}
+
+type ShelfSeries struct {
+	ID          pgtype.UUID        `json:"id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	MatchKey    string             `json:"match_key"`
+	Title       string             `json:"title"`
+	Author      string             `json:"author"`
+	Description string             `json:"description"`
+	Aliases     []string           `json:"aliases"`
+	Tags        []string           `json:"tags"`
+	Status      string             `json:"status"`
+	CoverSource pgtype.UUID        `json:"cover_source"`
+	CoverData   []byte             `json:"cover_data"`
+	MergedInto  pgtype.UUID        `json:"merged_into"`
+	Revision    int64              `json:"revision"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Source struct {
-	ID           pgtype.UUID `json:"id"`
-	RootID       pgtype.UUID `json:"root_id"`
-	RelativePath string      `json:"relative_path"`
-	Format       string      `json:"format"`
-	PageCount    int32       `json:"page_count"`
-	Entries      []byte      `json:"entries"`
-	Issue        string      `json:"issue"`
-	Missing      bool        `json:"missing"`
-	Stamp        string      `json:"stamp"`
-	Digest       string      `json:"digest"`
-	Embedded     []byte      `json:"embedded"`
-	Manual       []byte      `json:"manual"`
-	EditVersion  int64       `json:"edit_version"`
-	MediaVersion int64       `json:"media_version"`
-	EncodingHint string      `json:"encoding_hint"`
+	ID           pgtype.UUID        `json:"id"`
+	RootID       pgtype.UUID        `json:"root_id"`
+	RelativePath string             `json:"relative_path"`
+	Format       string             `json:"format"`
+	PageCount    int32              `json:"page_count"`
+	Entries      []byte             `json:"entries"`
+	Issue        string             `json:"issue"`
+	Missing      bool               `json:"missing"`
+	Stamp        string             `json:"stamp"`
+	Digest       string             `json:"digest"`
+	Embedded     []byte             `json:"embedded"`
+	Manual       []byte             `json:"manual"`
+	EditVersion  int64              `json:"edit_version"`
+	MediaVersion int64              `json:"media_version"`
+	EncodingHint string             `json:"encoding_hint"`
+	BookID       pgtype.UUID        `json:"book_id"`
+	IndexedAt    pgtype.Timestamptz `json:"indexed_at"`
 }
 
 type SystemSetting struct {

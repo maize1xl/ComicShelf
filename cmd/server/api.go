@@ -61,18 +61,22 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.2.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.3.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+		limit := int64(8192)
+		if c.Request.Method == "PUT" && strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") {
+			limit = 3 << 20
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		if c.Request.Method != "GET" && (c.GetHeader("X-ComicShelf") != "1" || c.ContentType() != "application/json") {
 			fail(c, 403, "请求格式无效")
 			return
 		}
 		timeout := 10 * time.Second
-		if strings.HasPrefix(c.FullPath(), "/api/v1/sources/") {
+		if strings.HasPrefix(c.FullPath(), "/api/v1/sources/") || strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") {
 			timeout = 30 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)

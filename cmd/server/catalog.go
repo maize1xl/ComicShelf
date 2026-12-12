@@ -229,6 +229,9 @@ func (a api) editMetadata(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback(ctx)
+	if failed(c, shelfLock(ctx, tx)) {
+		return
+	}
 	var format, issue, old, status string
 	e = tx.QueryRow(ctx, `SELECT s.format,s.issue,s.encoding_hint,r.status FROM sources s JOIN library_roots r ON s.root_id=r.id WHERE s.id=$1 AND s.edit_version=$2 AND NOT s.missing FOR UPDATE OF r,s`, id, p.Version).Scan(&format, &issue, &old, &status)
 	if errors.Is(e, pgx.ErrNoRows) || status == "running" {
@@ -247,7 +250,7 @@ func (a api) editMetadata(c *gin.Context) {
 		return
 	}
 	_, e = tx.Exec(ctx, `INSERT INTO catalog_changes(source_id,actor,value) VALUES($1,$2,$3)`, id, c.MustGet("admin").(db.AdminRow).ID, p)
-	if failed(c, e) || failed(c, tx.Commit(ctx)) {
+	if failed(c, e) || failed(c, syncShelf(ctx, tx)) || failed(c, tx.Commit(ctx)) {
 		return
 	}
 	c.JSON(200, gin.H{"rescan": old != p.Encoding})

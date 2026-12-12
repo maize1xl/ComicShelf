@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import Libraries from "./Libraries.vue";
+import Shelf from "./Shelf.vue";
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
   LibraryBig,
@@ -31,13 +32,13 @@ const draft = ref<Settings>(),
   >([]);
 const setup = computed(() => admin.page === "setup");
 const imageFields = [
-  ['cover_width', '封面宽度上限 (px)', 120, 960],
-  ['cover_quality', '封面质量 (%)', 40, 100],
-  ['page_width', '阅读图宽度上限 (px)', 640, 4096],
-  ['page_quality', '阅读图质量 (%)', 40, 100],
-  ['workers', '同时处理图片数', 1, 4],
-  ['memory_mb', '内存缓存 (MiB)', 0, 1024],
-  ['disk_gb', '磁盘缓存 (GiB)', 0, 100],
+  ["cover_width", "封面宽度上限 (px)", 120, 960],
+  ["cover_quality", "封面质量 (%)", 40, 100],
+  ["page_width", "阅读图宽度上限 (px)", 640, 4096],
+  ["page_quality", "阅读图质量 (%)", 40, 100],
+  ["workers", "同时处理图片数", 1, 4],
+  ["memory_mb", "内存缓存 (MiB)", 0, 1024],
+  ["disk_gb", "磁盘缓存 (GiB)", 0, 100],
 ] as const;
 const themes = [
   ["system", "跟随系统", Monitor],
@@ -48,7 +49,7 @@ watch(
   () => admin.saved,
   (s) => {
     draft.value = s ? { ...s } : undefined;
-    document.title = (s?.site_name || "ComicShelf") + " · 管理中心";
+    document.title = s?.site_name || "ComicShelf";
   },
 );
 watch(
@@ -112,9 +113,10 @@ run(() => admin.load());
       @click="run(logout)"
       class="flex items-center gap-2 shrink-0"
     >
-      <span class="max-w-32 truncate">{{ admin.name }}</span
-      ><LogOut :size="16" />退出</button
-    ><small v-else>v0.2.0</small>
+      <span class="max-w-32 truncate">{{ admin.name }}</span><LogOut
+        :size="16"
+      />退出</button
+    ><small v-else>v0.3.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -130,7 +132,7 @@ run(() => admin.load());
         {{
           setup
             ? "使用部署时设置的初始化密钥完成首次配置。"
-            : "欢迎回来，登录后管理你的漫画资源库。"
+            : "欢迎回来，喜欢的故事都在书架等你。"
         }}
       </p>
       <label v-if="setup"
@@ -162,8 +164,10 @@ run(() => admin.load());
       </button>
     </form>
   </main>
+  <Shelf v-else-if="admin.page === 'shelf'" />
   <main v-else-if="draft" class="panel">
     <aside>
+      <button @click="admin.page = 'shelf'">← 返回漫画书架</button>
       <small class="chapter">管理中心</small>
       <nav class="flex flex-wrap md:flex-col gap-2">
         <button
@@ -231,19 +235,35 @@ run(() => admin.load());
             <legend>图片与缓存</legend>
             <p>按需生成 WebP，保留原图比例。缓存容量设为 0 可停用该层缓存。</p>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 my-4">
-              <label v-for="[field, title, min, max] in imageFields" :key="field">
+              <label
+                v-for="[field, title, min, max] in imageFields"
+                :key="field"
+              >
                 {{ title }} <small>{{ min }}–{{ max }}</small>
-                <input type="number" v-model.number="draft[field]" :min="min" :max="max" required />
+                <input
+                  type="number"
+                  v-model.number="draft[field]"
+                  :min="min"
+                  :max="max"
+                  required
+                />
               </label>
             </div>
             <div class="flex items-center justify-between gap-4">
-              <div>自动清理磁盘缓存<p>空间不足时淘汰旧缓存。关闭后，缓存满时暂停写入。</p></div>
-              <SwitchRoot class="switch" aria-label="自动清理磁盘缓存" v-model="draft.auto_clean"><SwitchThumb class="thumb" /></SwitchRoot>
+              <div>
+                自动清理磁盘缓存
+                <p>空间不足时淘汰旧缓存。关闭后，缓存满时暂停写入。</p>
+              </div>
+              <SwitchRoot
+                class="switch"
+                aria-label="自动清理磁盘缓存"
+                v-model="draft.auto_clean"
+                ><SwitchThumb class="thumb"
+              /></SwitchRoot>
             </div>
           </fieldset>
           <div class="flex flex-wrap gap-4 items-center justify-end mt-8">
-            <small role="status">{{ notice }}</small
-            ><button
+            <small role="status">{{ notice }}</small><button
               type="button"
               :disabled="busy"
               @click="run(() => admin.load())"
@@ -253,7 +273,7 @@ run(() => admin.load());
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.2.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.3.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >
