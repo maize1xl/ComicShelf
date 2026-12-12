@@ -88,12 +88,12 @@ docker compose -f compose.external.yaml up -d --build
 
 ### 方式三：拉取 Docker Hub 镜像，连接外部 PostgreSQL
 
-仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。**须先确认 Actions 发布成功及目标标签存在**；本文不预设镜像已经发布。
+仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。`maize1xl/comicshelf:0.12.1` 和 `maize1xl/comicshelf:latest` 已发布到 Docker Hub，支持 Linux AMD64 和 ARM64。
 
-在 `.env` 中加入 `COMICSHELF_IMAGE`，将 `YOUR_DOCKERHUB_NAMESPACE` 替换为实际发布命名空间，同时配置外部数据库、初始化密钥和漫画目录：
+在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.12.1`，同时配置外部数据库、初始化密钥和漫画目录：
 
 ```dotenv
-COMICSHELF_IMAGE=YOUR_DOCKERHUB_NAMESPACE/comicshelf:0.12.1
+COMICSHELF_IMAGE=maize1xl/comicshelf:0.12.1
 COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
 COMICSHELF_MEDIA_PATH=/srv/comics
@@ -102,9 +102,19 @@ COMICSHELF_MEDIA_PATH=/srv/comics
 ```bash
 docker compose -f compose.image.yaml pull
 docker compose -f compose.image.yaml up -d
+docker compose -f compose.image.yaml ps
+docker compose -f compose.image.yaml logs --tail=100 comicshelf
 ```
 
-发布流程配置了 `linux/amd64` 和 `linux/arm64` 两种架构，并生成版本标签及 `latest`；以实际成功的发布记录为准。长期部署建议固定版本标签。
+也可先单独拉取镜像：
+
+```bash
+docker pull maize1xl/comicshelf:0.12.1
+```
+
+镜像标签列表：[Docker Hub · maize1xl/comicshelf](https://hub.docker.com/r/maize1xl/comicshelf/tags)。镜像仍需 PostgreSQL 和漫画目录等运行配置，完整启动请使用上面的 Compose 方式。
+
+Docker 会根据主机架构选择 `linux/amd64` 或 `linux/arm64` 镜像。长期部署建议固定版本标签；`latest` 会随后续手动发布更新。
 
 ### 网络、路径与持久化
 
@@ -232,7 +242,9 @@ go vet ./...
 3. 在 **Actions → Test and Docker image → Run workflow** 中勾选 `publish`，填写 Docker Hub 用户或组织命名空间。
 4. 流程先通过测试，再构建并推送 `<namespace>/comicshelf:<版本>` 与 `latest`；版本读取自 `web/package.json`。在运行摘要中查看实际发布状态和镜像摘要。
 
-本机尚未完成 Docker 运行验收；首次容器构建和推送结果以 Actions 实际执行为准。真实 OIDC 服务商、第三方 OPDS 客户端和 PT 跨机器自动入库仍需按部署环境验证。
+v0.12.1 已通过云端前端构建、PostgreSQL 集成测试、Go 测试与 vet，以及双架构镜像构建和 Docker Hub 推送，见[成功发布记录](https://github.com/maize1xl/ComicShelf/actions/runs/48995427538)。已通过匿名 Registry 请求确认 `0.12.1` 和 `latest` 均包含 AMD64/ARM64，且指向相同镜像清单。
+
+本机没有 Docker，尚未完成容器启动和健康检查验收；镜像构建成功不等于完整部署验收。真实 OIDC 服务商、第三方 OPDS 客户端和 PT 跨机器自动入库仍需按部署环境验证。
 
 ## 目录结构
 
