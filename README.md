@@ -1,0 +1,250 @@
+# ComicShelf
+
+ComicShelf 是面向个人、家庭和小型团队的自托管漫画管理与在线阅读系统。后端使用 Go，数据库使用 PostgreSQL，前端使用 Vue 3，提供漫画书架、浏览器阅读、多用户授权、个人阅读记录及可选的外部集成。
+
+**当前代码版本：v0.12.1 · 数据库结构版本：15。** 项目持续开发中，尚未达到 v1.0 稳定版验收标准。参考 Komga 的产品与架构思路独立开发，并非 Komga 分支或官方项目。
+
+## 功能概览
+
+- **漫画书架**：大封面、搜索、筛选、分页、作品详情、版本与卷册管理；支持额外保存中文译名，中文优先展示，原名保留并参与搜索。
+- **在线阅读**：单页、双页、连续阅读、左右阅读方向、键盘与触摸操作、全屏、自动翻页、页码跳转和跨卷阅读。默认等比适应宽度，小图可放大，长页可滚动。
+- **个人中心**：继续阅读、已读卷册、收藏、书单、书签、阅读历史、近 30 天阅读活动和默认阅读偏好。记录支持单条及当前页批量删除，不删除漫画文件。
+- **资源管理**：服务端目录选择器、只读扫描、异常查看、持久化扫描任务、取消与重试；每个资源目录可独立配置计划扫描。
+- **用户与权限**：系统管理员、资源管理员、读者三种角色，按资源目录授权；个人头像、密码和会话管理。
+- **外观**：桌面可收起侧栏、手机抽屉、深浅色主题；登录后全屏背景、自定义背景图片、透明度调整与实时预览。
+- **单点登录**：标准 OIDC、外部身份映射和可选自动跳转；未配置时使用本地登录。
+- **开放接口**：REST API、OpenAPI、MCP 和 OPDS；使用限定权限与资源范围的个人访问令牌。
+- **可选 PT 模块**：多个 RSS/Torznab 站点独立配置，连接一个共用 qBittorrent 下载器，支持候选预览、下载状态和路径映射。默认关闭。
+- **运维**：健康检查、运行诊断、安全审计、图片缓存管理、独立加密数据库备份与空库恢复工具。
+
+### 源文件保护
+
+ComicShelf 不修改、重命名、重打包、移动或删除漫画源文件。扫描和阅读只读访问源目录；元数据、账号、进度、头像和背景写入 PostgreSQL，生成的图片及缓存写入独立 `data/` 目录。Docker 配置进一步将漫画目录挂载为只读。
+
+### 支持的格式
+
+| 格式       | 支持范围                                                   |
+| ---------- | ---------------------------------------------------------- |
+| ZIP / CBZ  | 包内多级目录、自然排序、中文及日文路径处理                 |
+| RAR / CBR  | RAR4、RAR5                                                 |
+| 7Z / CB7   | Copy、LZMA、LZMA2；固实压缩和内存使用受限                  |
+| 图片文件夹 | JPEG、PNG、WebP、GIF、AVIF、BMP                            |
+| PDF        | 页面识别和渲染                                             |
+| EPUB       | 基础文字与图片阅读、定位记录；不保证复杂出版物排版完全一致 |
+
+加密包、分卷包、部分压缩算法、损坏文件和超过解码预算的文件可能无法读取。超大图受内存保护限制；支持某种格式不等于所有文件都能解码。暂不自动拆分卷内章节。
+
+## 快速开始：Docker Compose
+
+### 环境要求
+
+- 支持 Compose v2 和 BuildKit 的 Docker 环境。
+- PostgreSQL 17：可使用 Compose 自带数据库，也可连接外部数据库。
+- 一个已经存在、容器用户可读取的漫画目录。应用以 UID/GID `10001:10001` 运行；请保证目录可遍历、文件可读。
+- 首次初始化密钥至少 16 字节；建议使用 `openssl rand -hex 32` 生成。
+
+以下命令以 Linux/macOS Shell 为例。在仓库根目录执行：
+
+```bash
+git clone https://github.com/maize1xl/ComicShelf.git
+cd ComicShelf
+```
+
+### 方式一：源码构建，使用自带 PostgreSQL
+
+在项目根目录新建 `.env`，替换示例值：
+
+```dotenv
+COMICSHELF_DB_PASSWORD=REPLACE_WITH_RANDOM_HEX_PASSWORD
+COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
+COMICSHELF_MEDIA_PATH=/srv/comics
+```
+
+数据库密码建议使用随机十六进制字符串，避免连接 URL 中特殊字符的转义问题。`.env` 已被 Git 忽略，不能提交真实凭据。
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 comicshelf
+```
+
+浏览器打开 **http://127.0.0.1:8080/**。此方案会创建 PostgreSQL 服务、数据库持久卷 `pgdata` 和图片缓存卷 `media_cache`，数据库端口不暴露给宿主机。
+
+### 方式二：源码构建，连接外部 PostgreSQL
+
+提前创建空数据库和专用账号，赋予连接、建表及后续迁移所需权限。在 `.env` 中配置：
+
+```dotenv
+COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
+COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
+COMICSHELF_MEDIA_PATH=/srv/comics
+```
+
+```bash
+docker compose -f compose.external.yaml up -d --build
+```
+
+应用启动时自动执行数据库迁移，不需要手动执行 SQL。生产数据库应按实际证书配置选择 SSL 模式；仅在受控网络且明确不启用数据库 TLS 时使用 `sslmode=disable`。
+
+### 方式三：拉取 Docker Hub 镜像，连接外部 PostgreSQL
+
+仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。**须先确认 Actions 发布成功及目标标签存在**；本文不预设镜像已经发布。
+
+在 `.env` 中加入 `COMICSHELF_IMAGE`，将 `YOUR_DOCKERHUB_NAMESPACE` 替换为实际发布命名空间，同时配置外部数据库、初始化密钥和漫画目录：
+
+```dotenv
+COMICSHELF_IMAGE=YOUR_DOCKERHUB_NAMESPACE/comicshelf:0.12.1
+COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
+COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
+COMICSHELF_MEDIA_PATH=/srv/comics
+```
+
+```bash
+docker compose -f compose.image.yaml pull
+docker compose -f compose.image.yaml up -d
+```
+
+发布流程配置了 `linux/amd64` 和 `linux/arm64` 两种架构，并生成版本标签及 `latest`；以实际成功的发布记录为准。长期部署建议固定版本标签。
+
+### 网络、路径与持久化
+
+- 三份 Compose 文件默认仅绑定宿主机 `127.0.0.1:8080`。本机访问无需额外配置；局域网访问需按需调整端口映射。公网访问建议通过 HTTPS 反向代理。
+- 宿主机漫画目录挂载到容器 **`/media`**，在页面目录选择器中选择 `/media`，不是宿主机路径。
+- PostgreSQL 保存用户及业务数据；`/app/data` 保存可重建缓存；漫画源文件仍由宿主机管理。
+- 不要使用 `docker compose down -v` 作为普通重启或升级方式，它会删除 Compose 管理的持久卷。
+- 反向代理需要转发 `Host`、`X-Forwarded-Proto` 等头，并支持 SSE 长连接。`COMICSHELF_TRUSTED_PROXIES` 只填写实际受信任代理 IP，逗号分隔，不支持通配符/CIDR。
+- 计划扫描和 PT 调度只在 ComicShelf 服务运行期间执行。
+
+## 首次使用
+
+1. 打开首页，填写初始化密钥，创建第一位管理员。管理员密码至少 6 个字符，最多 72 字节；建议使用高强度密码。
+2. 进入 **资源库**，创建资源库并通过服务端目录选择器选择漫画目录，启动扫描。
+3. 在 **扫描任务** 查看状态和异常；扫描完成后进入 **漫画书架** 搜索、查看作品并阅读。
+4. 在资源目录卡片展开 **扫描设置**，按需启用周期扫描。已有目录升级后不会被强制启用计划。
+5. 进入 **用户与授权** 创建账号、设置角色并分配资源范围。
+6. 在 **个人中心** 管理收藏、书单、书签、历史和阅读偏好；在 **我的账号** 修改头像、密码或管理会话。
+7. 在 **系统设置 → 页面背景** 上传自定义背景或调整透明度。透明度越高背景越淡，默认 65%；拖动即时预览，点击“保存背景”后持久生效，其他用户刷新后应用。
+
+初始化完成后可从启动配置中移除 `COMICSHELF_SETUP_KEY`。升级使用原数据库时不需要重新创建管理员。
+
+### OIDC、API、MCP 与 OPDS
+
+- 在 **单点登录** 配置身份提供商，并按页面提供的回调地址完成身份映射。当前不按邮箱自动合并账号；自动创建账号需要显式启用。
+- 在 **MCP 与开放接口** 启用所需模块，创建具有最小权限与资源范围的个人访问令牌。API、MCP 和外部写入开关默认关闭。
+- REST API 前缀：`/api/v1`；MCP 入口：`/mcp`，使用 Streamable HTTP。
+- OPDS 入口：`/api/v1/opds`，使用 OPDS 1.2 Atom。客户端可使用 Bearer，或以个人令牌作为 Basic 密码。目录需 `library:read`，原文件下载另需 `download:read`。
+- 管理配置和个人头像/背景接口不向 Bearer 令牌开放。以页面说明和实际接口权限为准。
+
+### 可选 PT 集成
+
+在 **PT与订阅** 开启总开关，再配置站点订阅和 qBittorrent。每个站点的凭据、周期、启停、关键词和入库映射独立。下载器目录与 ComicShelf 读取目录不同（例如 Linux 下载器配合 Windows 服务）时，必须设置正确的路径映射。
+
+关闭 PT 会保留配置和历史，不终止外部下载或做种，不影响普通扫描与阅读。请勿将 RSS passkey、下载器密码或访问令牌提交到仓库。
+
+## 从源码运行
+
+构建依赖：**Go 1.27.5**（以 `go.mod` 为准）、**Node.js 22**、npm、PostgreSQL 17。图片处理依赖 Sharp/libvips、PDF.js 和原生 canvas 模块，运行服务时仍需要 Node.js 与 `cmd/media` 依赖；Go 可执行文件并非完全脱离媒体依赖的单文件发行包。
+
+```bash
+npm ci --prefix web
+npm run build --prefix web
+npm ci --prefix cmd/media --include=optional
+go build -tags nomsgpack -trimpath -o bin/comicshelf ./cmd/server
+go build -trimpath -o bin/comicshelf-ops ./cmd/ops
+
+export COMICSHELF_DATABASE_URL='postgres://comicshelf:URL_ENCODED_PASSWORD@127.0.0.1:5432/comicshelf?sslmode=disable'
+export COMICSHELF_SETUP_KEY='REPLACE_WITH_RANDOM_SETUP_KEY'
+export COMICSHELF_ADDR='127.0.0.1:8080'
+./bin/comicshelf
+```
+
+请在仓库根目录启动，保持 `cmd/media` 可访问。前端构建结果通过 `go:embed` 嵌入后端，所以**必须先构建前端，再编译 Go**。修改前端后也需要重新编译后端。
+
+Windows PowerShell 使用 `.exe` 输出和 `$env:` 设置环境变量，例如：
+
+```powershell
+go build -tags nomsgpack -o bin/comicshelf.exe ./cmd/server
+$env:COMICSHELF_DATABASE_URL = 'postgres://comicshelf:URL_ENCODED_PASSWORD@127.0.0.1:5432/comicshelf?sslmode=disable'
+$env:COMICSHELF_SETUP_KEY = 'REPLACE_WITH_RANDOM_SETUP_KEY'
+.\bin\comicshelf.exe
+```
+
+仓库中的 `dev.py` 是早期 Windows 本地辅助脚本，测试模式依赖未随仓库提交的本机工具目录；新环境请使用上述标准构建命令及下方测试命令。
+
+### 启动配置
+
+| 环境变量                     | 用途                                               |
+| ---------------------------- | -------------------------------------------------- |
+| `COMICSHELF_DATABASE_URL`    | 必填，PostgreSQL 连接 URL，密码特殊字符需 URL 编码 |
+| `COMICSHELF_SETUP_KEY`       | 未初始化时必填，至少 16 字节                       |
+| `COMICSHELF_ADDR`            | 源码运行默认 `127.0.0.1:8080`；容器内为 `:8080`    |
+| `COMICSHELF_TRUSTED_PROXIES` | 可选，受信任反向代理 IP 列表                       |
+
+站点名称、外观、缓存、权限、OIDC、API/MCP 和 PT 等日常设置通过页面保存到 PostgreSQL，不需要维护额外 YAML。当前不依赖 Redis。
+
+## 升级与运维
+
+源码构建部署先获取新代码，再使用原 Compose 文件执行 `up -d --build`。镜像部署修改版本标签后执行 `pull` 和 `up -d`。保留原数据库及卷，应用启动自动增量迁移；数据库结构高于程序版本时会拒绝旧版启动，不应直接用旧程序降级。
+
+```bash
+curl -f http://127.0.0.1:8080/live
+curl -f http://127.0.0.1:8080/health
+./bin/comicshelf --version
+./bin/comicshelf --healthcheck
+```
+
+`/live` 用于存活检查，`/health` 同时检查数据库可用性。管理员可在 **运行诊断** 查看媒体处理等组件状态。
+
+### 数据库备份与恢复
+
+`comicshelf-ops` 使用原生 PostgreSQL 工具导出、加密和恢复数据库，需要与数据库匹配的 `pg_dump` / `pg_restore`（已验证 PostgreSQL 17）。备份密钥为 **64 个十六进制字符**，应单独妥善保存；丢失密钥无法恢复。
+
+```bash
+export COMICSHELF_BACKUP_KEY='REPLACE_WITH_64_HEX_CHARACTERS'
+# 使用已经配置的 COMICSHELF_DATABASE_URL，输出文件必须尚不存在。
+./bin/comicshelf-ops backup --output ./comicshelf-backup.enc --pg-bin /usr/lib/postgresql/17/bin
+./bin/comicshelf-ops verify --input ./comicshelf-backup.enc
+
+# 只恢复到事先创建的独立空数据库，不覆盖正在使用的数据库。
+export COMICSHELF_RESTORE_DATABASE_URL='postgres://comicshelf:URL_ENCODED_PASSWORD@127.0.0.1:5432/comicshelf_restore?sslmode=disable'
+./bin/comicshelf-ops restore --input ./comicshelf-backup.enc --confirm-empty --pg-bin /usr/lib/postgresql/17/bin
+```
+
+备份包含账号、配置、阅读记录、头像和背景，不包含漫画源文件；源文件应另行备份。恢复会临时解密到系统临时目录，完成后清理；请保证足够空间及适当访问权限。`verify` 校验密钥和文件完整性，不能替代实际恢复演练。
+
+Dockerfile 另提供 `operations` 目标：`docker build --target operations -t comicshelf-ops .`。该目标包含 PostgreSQL 17 客户端；默认应用镜像不包含备份工具。
+
+## 测试与镜像发布
+
+在完成前端构建及媒体依赖安装后运行：
+
+```bash
+go test ./...
+go vet ./...
+```
+
+设置 `COMICSHELF_TEST_URL` 可运行 PostgreSQL 集成测试，测试会创建、删除独立 schema。**使用专用测试数据库及具备创建 schema 权限的账号，不要指向生产数据库。** 未设置时数据库集成用例会跳过。
+
+[GitHub Actions 工作流](.github/workflows/docker.yml) 在推送 `main` 或提交 PR 时执行测试和双架构镜像构建，默认不推送 Docker Hub。发布步骤：
+
+1. 在 Docker Hub 准备 `comicshelf` 仓库与具有推送权限的访问令牌。
+2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN` 两个 Secrets。用户名是用于登录的账号，令牌不能写入源码或工作流明文。
+3. 在 **Actions → Test and Docker image → Run workflow** 中勾选 `publish`，填写 Docker Hub 用户或组织命名空间。
+4. 流程先通过测试，再构建并推送 `<namespace>/comicshelf:<版本>` 与 `latest`；版本读取自 `web/package.json`。在运行摘要中查看实际发布状态和镜像摘要。
+
+本机尚未完成 Docker 运行验收；首次容器构建和推送结果以 Actions 实际执行为准。真实 OIDC 服务商、第三方 OPDS 客户端和 PT 跨机器自动入库仍需按部署环境验证。
+
+## 目录结构
+
+```text
+cmd/server/       Go HTTP 服务、阅读器、权限、集成与测试
+cmd/media/        Node.js 图片、PDF 处理程序
+cmd/ops/          加密备份与空库恢复工具
+internal/db/     数据访问层
+internal/scanner/ 只读格式扫描与元数据识别
+migrations/      PostgreSQL 增量迁移
+web/             Vue 3 / TypeScript 前端
+.github/workflows/ 自动测试与 Docker 镜像构建发布
+```
+
+详细设计和阶段记录见 [项目设计规范](ComicShelf-项目设计规范.md)。仓库暂未添加开源许可证；公开可见不代表已授予任意再分发或商用许可。

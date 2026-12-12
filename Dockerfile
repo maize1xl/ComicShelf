@@ -1,17 +1,19 @@
-FROM node:22-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
 WORKDIR /app/web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui /app/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -tags nomsgpack -trimpath -o /comicshelf ./cmd/server && CGO_ENABLED=0 go build -trimpath -o /comicshelf-ops ./cmd/ops
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -tags nomsgpack -trimpath -o /comicshelf ./cmd/server && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /comicshelf-ops ./cmd/ops
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
