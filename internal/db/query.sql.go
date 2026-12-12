@@ -40,7 +40,7 @@ func (q *Queries) Claim(ctx context.Context, ownerID pgtype.UUID) (int64, error)
 }
 
 const createAdmin = `-- name: CreateAdmin :one
-INSERT INTO users(username,password_hash,is_admin) VALUES ($1,$2,true) RETURNING id
+INSERT INTO users(username,password_hash,is_admin,role) VALUES ($1,$2,true,'admin') RETURNING id
 `
 
 type CreateAdminParams struct {
@@ -56,7 +56,7 @@ func (q *Queries) CreateAdmin(ctx context.Context, arg CreateAdminParams) (pgtyp
 }
 
 const credentials = `-- name: Credentials :one
-SELECT id,password_hash FROM users WHERE username=$1 AND is_admin
+SELECT id,password_hash FROM users WHERE username=$1 AND enabled
 `
 
 type CredentialsRow struct {

@@ -40,7 +40,7 @@ func failed(c *gin.Context, err error) bool {
 func digest(s string) []byte        { sum := sha256.Sum256([]byte(s)); return sum[:] }
 func session(c *gin.Context) []byte { v, _ := c.Cookie("cs_session"); return digest(v) }
 func cookie(c *gin.Context, value string, age int) {
-	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie("cs_session", value, age, "/", "", c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https", true)
 }
 func router(pool *pgxpool.Pool, key string) http.Handler {
@@ -61,7 +61,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.5.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.6.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
@@ -92,17 +92,20 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	})
 	v.POST("/setup", a.auth(true))
 	v.POST("/login", a.auth(false))
-	admin := v.Group("", func(c *gin.Context) {
-		u, err := a.q.Admin(c.Request.Context(), session(c))
-		if errors.Is(err, pgx.ErrNoRows) {
-			fail(c, 401, "请登录管理员账号")
-			return
-		}
-		if !failed(c, err) {
-			c.Set("admin", u)
+	a.oidcPublic(v)
+	admin := v.Group("", a.authenticate, a.authorize)
+	a.accounts(admin)
+	a.oidcAdmin(admin)
+	admin.GET("/me", func(c *gin.Context) {
+		u := c.MustGet("admin").(db.AdminRow)
+		c.JSON(200, gin.H{"id": u.ID, "username": u.Username, "role": c.GetString("role"), "display_name": c.GetString("display_name")})
+	})
+	admin.GET("/appearance", func(c *gin.Context) {
+		s, e := a.q.Settings(c.Request.Context())
+		if !failed(c, e) {
+			c.JSON(200, gin.H{"site_name": s.SiteName, "theme": s.Theme})
 		}
 	})
-	admin.GET("/me", func(c *gin.Context) { c.JSON(200, c.MustGet("admin")) })
 	admin.POST("/logout", func(c *gin.Context) {
 		if !failed(c, a.q.Logout(c.Request.Context(), session(c))) {
 			cookie(c, "", -1)
@@ -200,10 +203,22 @@ func (a api) auth(setup bool) gin.HandlerFunc {
 				return
 			}
 		}
+		if !setup {
+			var hash string
+			err = tx.QueryRow(ctx, `SELECT password_hash FROM users WHERE id=$1 AND enabled FOR SHARE`, user.ID).Scan(&hash)
+			if err != nil || hash != user.PasswordHash {
+				fail(c, 401, "账号状态已改变，请重新登录")
+				return
+			}
+		}
 		var b [32]byte
 		rand.Read(b[:])
 		token := hex.EncodeToString(b[:])
-		if failed(c, q.Logout(ctx, session(c))) || failed(c, q.NewSession(ctx, db.NewSessionParams{Digest: digest(token), UserID: user.ID})) || failed(c, tx.Commit(ctx)) {
+		if failed(c, q.Logout(ctx, session(c))) || failed(c, q.NewSession(ctx, db.NewSessionParams{Digest: digest(token), UserID: user.ID})) {
+			return
+		}
+		_, err = tx.Exec(ctx, `UPDATE user_sessions SET user_agent=$2 WHERE digest=$1`, digest(token), shortAgent(c.Request.UserAgent()))
+		if failed(c, err) || failed(c, audit(ctx, tx, user.ID, "login.local", uidText(user.ID))) || failed(c, tx.Commit(ctx)) {
 			return
 		}
 		cookie(c, token, 43200)

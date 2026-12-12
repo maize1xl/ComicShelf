@@ -127,6 +127,8 @@ func TestFoundation(t *testing.T) {
 	testShelf(t, p, check)
 	testReader(t, p, check)
 	testPersonal(t, p, check)
+	testAccess(t, p, check)
+	testOIDC(t, p)
 	check("POST", api+"setup", creds(0), 409)
 	check("GET", api+"me", "", 200)
 	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`

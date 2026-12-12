@@ -35,6 +35,30 @@ type LibraryRoot struct {
 	Reused    int32              `json:"reused"`
 }
 
+type OidcSetting struct {
+	Singleton    bool   `json:"singleton"`
+	Enabled      bool   `json:"enabled"`
+	AutoLogin    bool   `json:"auto_login"`
+	AutoCreate   bool   `json:"auto_create"`
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	RedirectUri  string `json:"redirect_uri"`
+	Revision     int64  `json:"revision"`
+}
+
+type OidcTransaction struct {
+	StateHash      []byte             `json:"state_hash"`
+	BrowserHash    []byte             `json:"browser_hash"`
+	Nonce          string             `json:"nonce"`
+	Verifier       string             `json:"verifier"`
+	ReturnPath     string             `json:"return_path"`
+	BindUser       pgtype.UUID        `json:"bind_user"`
+	BindSession    []byte             `json:"bind_session"`
+	ConfigRevision int64              `json:"config_revision"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+}
+
 type PersonalBookmark struct {
 	ID           pgtype.UUID        `json:"id"`
 	UserID       pgtype.UUID        `json:"user_id"`
@@ -100,6 +124,14 @@ type ReadingProgress struct {
 	Revision     int64              `json:"revision"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	State        string             `json:"state"`
+}
+
+type SecurityEvent struct {
+	ID        int64              `json:"id"`
+	Actor     pgtype.UUID        `json:"actor"`
+	Action    string             `json:"action"`
+	Target    string             `json:"target"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type SettingsHistory struct {
@@ -190,10 +222,31 @@ type User struct {
 	PasswordHash string             `json:"password_hash"`
 	IsAdmin      bool               `json:"is_admin"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	Role         string             `json:"role"`
+	Enabled      bool               `json:"enabled"`
+	DisplayName  string             `json:"display_name"`
+	Revision     int64              `json:"revision"`
+}
+
+type UserIdentity struct {
+	ID        pgtype.UUID        `json:"id"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	Issuer    string             `json:"issuer"`
+	Subject   string             `json:"subject"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type UserLibraryAccess struct {
+	UserID pgtype.UUID `json:"user_id"`
+	RootID pgtype.UUID `json:"root_id"`
 }
 
 type UserSession struct {
-	Digest    []byte             `json:"digest"`
-	UserID    pgtype.UUID        `json:"user_id"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Digest     []byte             `json:"digest"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	ID         pgtype.UUID        `json:"id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UserAgent  string             `json:"user_agent"`
+	AuthMethod string             `json:"auth_method"`
 }

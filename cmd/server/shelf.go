@@ -154,6 +154,7 @@ func (a api) listShelf(c *gin.Context) {
  AND ($3='' OR strpos(lower(t.author),lower($3))>0) AND ($4='' OR $4=ANY(t.tags)) AND ($5='' OR t.status=$5)
  AND ($6='' OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND s.format=$6))
  AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id)`
+	where += " AND " + scopeSQL(c, "t.root_id")
 	args := []any{root, c.Query("q"), c.Query("author"), c.Query("tag"), c.Query("status"), c.Query("format")}
 	var count int
 	if failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM shelf_series t`+where, args...).Scan(&count)) {

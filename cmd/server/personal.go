@@ -38,6 +38,9 @@ func (a api) personal(g *gin.RouterGroup) {
 func personalText(s string, n int) bool {
 	return utf8.RuneCountInString(s) <= n && !strings.ContainsRune(s, 0)
 }
+func personalCTE(c *gin.Context) string {
+	return `WITH visible_series AS(SELECT id FROM shelf_series WHERE ` + scopeSQL(c, "root_id") + `),visible_books AS(SELECT b.id FROM shelf_books b JOIN shelf_editions e ON e.id=b.edition_id WHERE e.series_id IN(SELECT id FROM visible_series)),reading_progress AS(SELECT * FROM reading_progress WHERE book_id IN(SELECT id FROM visible_books)),personal_favorites AS(SELECT * FROM personal_favorites WHERE series_id IN(SELECT id FROM visible_series)),personal_bookmarks AS(SELECT * FROM personal_bookmarks WHERE book_id IN(SELECT id FROM visible_books)),reading_daily AS(SELECT * FROM reading_daily WHERE book_id IN(SELECT id FROM visible_books)),personal_list_items AS(SELECT * FROM personal_list_items WHERE series_id IN(SELECT id FROM visible_series)) `
+}
 func (a api) personalOverview(c *gin.Context) {
 	ctx := c.Request.Context()
 	user := c.MustGet("admin").(db.AdminRow).ID
@@ -47,10 +50,10 @@ func (a api) personalOverview(c *gin.Context) {
 		failed(c, e)
 		return
 	}
-	rows, e := a.pool.Query(ctx, `SELECT
+	rows, e := a.pool.Query(ctx, personalCTE(c)+`SELECT
  (SELECT count(*) FROM reading_progress WHERE user_id=$1 AND state='reading') AS reading,
  (SELECT count(*) FROM reading_progress WHERE user_id=$1 AND state='completed') AS completed,
- (SELECT count(*) FROM shelf_books)-(SELECT count(*) FROM reading_progress WHERE user_id=$1 AND state<>'unread') AS unread,
+ (SELECT count(*) FROM visible_books)-(SELECT count(*) FROM reading_progress WHERE user_id=$1 AND state<>'unread') AS unread,
  (SELECT count(*) FROM personal_favorites WHERE user_id=$1) AS favorites,
  (SELECT count(*) FROM personal_bookmarks WHERE user_id=$1) AS bookmarks,
  (SELECT count(DISTINCT day) FROM reading_daily WHERE user_id=$1) AS active_days,
@@ -62,7 +65,7 @@ func (a api) personalOverview(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	rows, e = a.pool.Query(ctx, `SELECT l.id::text,l.name,l.revision,coalesce((SELECT jsonb_agg(i.series_id::text ORDER BY i.position,i.series_id) FROM personal_list_items i WHERE i.list_id=l.id),'[]'::jsonb) AS items FROM personal_lists l WHERE user_id=$1 ORDER BY updated_at DESC,id`, user)
+	rows, e = a.pool.Query(ctx, personalCTE(c)+`SELECT l.id::text,l.name,l.revision,coalesce((SELECT jsonb_agg(i.series_id::text ORDER BY i.position,i.series_id) FROM personal_list_items i WHERE i.list_id=l.id),'[]'::jsonb) AS items FROM personal_lists l WHERE user_id=$1 ORDER BY updated_at DESC,id`, user)
 	if failed(c, e) {
 		return
 	}
@@ -70,7 +73,7 @@ func (a api) personalOverview(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	rows, e = a.pool.Query(ctx, `SELECT day::text,count(*) AS books FROM reading_daily WHERE user_id=$1 AND day >= (now() AT TIME ZONE 'Asia/Shanghai')::date-29 GROUP BY day ORDER BY day`, user)
+	rows, e = a.pool.Query(ctx, personalCTE(c)+`SELECT day::text,count(*) AS books FROM reading_daily WHERE user_id=$1 AND day >= (now() AT TIME ZONE 'Asia/Shanghai')::date-29 GROUP BY day ORDER BY day`, user)
 	if failed(c, e) {
 		return
 	}
@@ -78,7 +81,7 @@ func (a api) personalOverview(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	rows, e = a.pool.Query(ctx, `SELECT series_id::text FROM personal_favorites WHERE user_id=$1 ORDER BY created_at DESC`, user)
+	rows, e = a.pool.Query(ctx, personalCTE(c)+`SELECT series_id::text FROM personal_favorites WHERE user_id=$1 ORDER BY created_at DESC`, user)
 	if failed(c, e) {
 		return
 	}
@@ -128,7 +131,7 @@ func (a api) personalItems(c *gin.Context) {
 		return
 	}
 	args := []any{user, "%" + q + "%"}
-	search := ` AND (t.title ILIKE $2 OR t.chinese_title ILIKE $2 OR array_to_string(t.aliases,' ') ILIKE $2)`
+	search := ` AND (t.title ILIKE $2 OR t.chinese_title ILIKE $2 OR array_to_string(t.aliases,' ') ILIKE $2) AND ` + scopeSQL(c, "t.root_id")
 	var query string
 	switch kind {
 	case "reading", "completed", "unread":
@@ -343,7 +346,7 @@ func (a api) changeList(c *gin.Context) {
 		_, e = tx.Exec(ctx, `DELETE FROM personal_lists WHERE id=$1::uuid`, id)
 	} else {
 		var count int
-		e = tx.QueryRow(ctx, `SELECT count(*) FROM shelf_series WHERE id=ANY($1::uuid[])`, v.Items).Scan(&count)
+		e = tx.QueryRow(ctx, `SELECT count(*) FROM shelf_series WHERE id=ANY($1::uuid[]) AND `+scopeSQL(c, "root_id"), v.Items).Scan(&count)
 		if failed(c, e) {
 			return
 		}
@@ -351,8 +354,17 @@ func (a api) changeList(c *gin.Context) {
 			fail(c, 400, "部分作品不存在")
 			return
 		}
-		_, e = tx.Exec(ctx, `DELETE FROM personal_list_items WHERE list_id=$1::uuid`, id)
+		_, e = tx.Exec(ctx, `DELETE FROM personal_list_items WHERE list_id=$1::uuid AND `+seriesScope(c, "series_id"), id)
 		if failed(c, e) {
+			return
+		}
+		var hidden int
+		e = tx.QueryRow(ctx, `SELECT count(*) FROM personal_list_items WHERE list_id=$1::uuid`, id).Scan(&hidden)
+		if failed(c, e) {
+			return
+		}
+		if hidden+len(v.Items) > 200 {
+			fail(c, 400, "书单含暂不可见作品，总数不能超过200部")
 			return
 		}
 		for i, s := range v.Items {
@@ -379,6 +391,9 @@ func (a api) addBookmark(c *gin.Context) {
 	}
 	if c.ShouldBindJSON(&v) != nil || !validUUID(v.Book) || !validUUID(v.Source) || v.Page < 1 || v.Offset < 0 || v.Offset > 1 || !personalText(v.Note, 500) {
 		fail(c, 400, "无效书签")
+		return
+	}
+	if !a.allowObject(c, "book", v.Book) || !a.allowObject(c, "source", v.Source) {
 		return
 	}
 	var id string
@@ -408,6 +423,7 @@ func (a api) changeBookmark(c *gin.Context) {
 		query = `DELETE FROM personal_bookmarks WHERE id=$1::uuid AND user_id=$2`
 		args = args[:2]
 	}
+	query += " AND " + bookScope(c, "book_id")
 	r, e := a.pool.Exec(c.Request.Context(), query, args...)
 	if failed(c, e) {
 		return

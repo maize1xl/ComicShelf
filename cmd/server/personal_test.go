@@ -113,7 +113,7 @@ func testPersonal(t *testing.T, pool *pgxpool.Pool, check func(string, string, s
 	var other pgtype.UUID
 	must(pool.QueryRow(ctx, `SELECT id FROM users WHERE username='reader-isolation'`).Scan(&other))
 	r := gin.New()
-	g := r.Group("/api/v1", func(c *gin.Context) { c.Set("admin", db.AdminRow{ID: other}) })
+	g := r.Group("/api/v1", func(c *gin.Context) { c.Set("admin", db.AdminRow{ID: other}); c.Set("role", "admin") })
 	(api{pool: pool}).reader(g)
 	second := func(method, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()

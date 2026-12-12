@@ -3,11 +3,11 @@ SELECT (owner_id IS NOT NULL)::boolean AS initialized FROM system_settings WHERE
 -- name: History :many
 SELECT h.revision,u.username,h.changed_at,h.snapshot->>'site_name' AS site_name FROM settings_history h JOIN users u ON u.id=h.actor ORDER BY h.revision DESC LIMIT 30;
 -- name: CreateAdmin :one
-INSERT INTO users(username,password_hash,is_admin) VALUES ($1,$2,true) RETURNING id;
+INSERT INTO users(username,password_hash,is_admin,role) VALUES ($1,$2,true,'admin') RETURNING id;
 -- name: Claim :execrows
 UPDATE system_settings SET owner_id=$1 WHERE singleton AND owner_id IS NULL;
 -- name: Credentials :one
-SELECT id,password_hash FROM users WHERE username=$1 AND is_admin;
+SELECT id,password_hash FROM users WHERE username=$1 AND enabled;
 -- name: NewSession :exec
 INSERT INTO user_sessions(digest,user_id,expires_at) VALUES ($1,$2,now()+interval '12 hours');
 -- name: Admin :one

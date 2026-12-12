@@ -28,7 +28,7 @@ export function request(
 ): Promise<void>;
 export function request<T>(
   path: string,
-  method?: "GET" | "PUT",
+  method?: "GET" | "PUT" | "POST",
   data?: unknown,
 ): Promise<T>;
 export async function request(
@@ -46,7 +46,20 @@ export async function request(
   return res.status === 204 ? undefined : res.json();
 }
 export const useAdmin = defineStore("admin", {
-  state: () => ({ page: "loading", name: "", saved: null as Settings | null }),
+  state: () => ({
+    page: "loading",
+    name: "",
+    role: "reader",
+    id: "",
+    displayName: "",
+    oidcEnabled: false,
+    autoLogin: false,
+    saved: null as Settings | null,
+  }),
+  getters: {
+    canManage: (state) => state.role === "admin" || state.role === "librarian",
+    isAdmin: (state) => state.role === "admin",
+  },
   actions: {
     async load() {
       if (!(await request<{ initialized: boolean }>("status")).initialized) {
@@ -54,14 +67,46 @@ export const useAdmin = defineStore("admin", {
         return;
       }
       try {
-        this.name = (await request<{ username: string }>("me")).username;
-        this.saved = await request<Settings>("settings");
-        if (this.page !== "settings")
-          this.page = location.hash === "#personal" ? "personal" : "shelf";
+        const me = await request<{
+          id: string;
+          username: string;
+          role: string;
+          display_name: string;
+        }>("me");
+        this.name = me.username;
+        this.id = me.id;
+        this.role = me.role;
+        this.displayName = me.display_name;
+        this.saved = await request<Settings>(
+          this.role === "admin" ? "settings" : "appearance",
+        );
+        if (this.page !== "settings" || this.role !== "admin")
+          this.page =
+            location.hash === "#personal"
+              ? "personal"
+              : location.hash === "#account"
+                ? "account"
+                : "shelf";
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
           this.$reset();
           this.page = "login";
+          const options = await request<{
+            enabled: boolean;
+            auto_login: boolean;
+          }>("auth/options");
+          this.oidcEnabled = options.enabled;
+          this.autoLogin = options.auto_login;
+          if (
+            options.auto_login &&
+            !new URLSearchParams(location.search).has("local") &&
+            !sessionStorage.getItem("cs_local")
+          ) {
+            location.replace(
+              "/api/v1/auth/oidc/start?return=" +
+                encodeURIComponent("/" + location.hash),
+            );
+          }
         } else throw e;
       }
     },

@@ -96,7 +96,7 @@ func testReader(t *testing.T, pool *pgxpool.Pool, check func(string, string, str
 	var other pgtype.UUID
 	must(pool.QueryRow(ctx, `INSERT INTO users(username,password_hash,is_admin) VALUES('reader-isolation','unused',true) RETURNING id`).Scan(&other))
 	r := gin.New()
-	g := r.Group("/api/v1", func(c *gin.Context) { c.Set("admin", db.AdminRow{ID: other}) })
+	g := r.Group("/api/v1", func(c *gin.Context) { c.Set("admin", db.AdminRow{ID: other}); c.Set("role", "admin") })
 	(api{pool: pool}).reader(g)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", path+"/reader", nil))

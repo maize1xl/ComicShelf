@@ -44,12 +44,18 @@ func (a api) libraries(g *gin.RouterGroup) {
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
  count(s.id) FILTER(WHERE s.missing) AS missing,
  coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages
- FROM libraries l JOIN library_roots r ON r.library_id=l.id LEFT JOIN sources s ON s.root_id=r.id GROUP BY l.id,r.id ORDER BY l.created_at,r.root_path`)
+ FROM libraries l JOIN library_roots r ON r.library_id=l.id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY l.id,r.id ORDER BY l.created_at,r.root_path`)
 		if failed(c, e) {
 			return
 		}
 		data, e := pgx.CollectRows(rows, pgx.RowToMap)
 		if !failed(c, e) {
+			if c.GetString("role") == "reader" {
+				for _, v := range data {
+					delete(v, "path")
+					delete(v, "scan_note")
+				}
+			}
 			c.JSON(200, data)
 		}
 	})

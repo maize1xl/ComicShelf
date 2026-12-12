@@ -3,19 +3,35 @@ import { ref, watch, computed, onMounted, onBeforeUnmount } from "vue";
 function followHash() {
   if (
     admin.saved &&
-    (location.hash === "#personal" ||
+    (location.hash === "#account" ||
+      location.hash === "#personal" ||
       location.hash === "" ||
       /^#(?:read|work)\//.test(location.hash))
   )
-    admin.page = location.hash === "#personal" ? "personal" : "shelf";
+    admin.page =
+      location.hash === "#account"
+        ? "account"
+        : location.hash === "#personal"
+          ? "personal"
+          : "shelf";
 }
 onMounted(() => window.addEventListener("hashchange", followHash));
 onBeforeUnmount(() => window.removeEventListener("hashchange", followHash));
 import Libraries from "./Libraries.vue";
 import Shelf from "./Shelf.vue";
 import Personal from "./Personal.vue";
+import Account from "./Account.vue";
+import Users from "./Users.vue";
+import SSO from "./SSO.vue";
+import SecurityEvents from "./SecurityEvents.vue";
+function ssoLogin() {
+  sessionStorage.removeItem("cs_local");
+  location.assign(
+    "/api/v1/auth/oidc/start?return=" + encodeURIComponent("/" + location.hash),
+  );
+}
 function navigatePage(page: string) {
-  location.hash = page === "personal" ? "personal" : "";
+  location.hash = ["personal", "account"].includes(page) ? page : "";
   admin.page = page;
 }
 import { SwitchRoot, SwitchThumb } from "reka-ui";
@@ -109,12 +125,18 @@ async function history() {
   admin.page = "history";
 }
 async function logout() {
+  sessionStorage.setItem("cs_local", "1");
   await request("logout", "POST");
   admin.$reset();
   admin.page = "login";
   entries.value = [];
+  await admin.load();
 }
-run(() => admin.load());
+run(() => admin.load()).then(() => {
+  if (location.hash === "#login-error")
+    error.value =
+      "单点登录未完成：身份未绑定、账号未启用或认证校验失败。可使用本地账号登录后检查配置。";
+});
 </script>
 <template>
   <header class="flex flex-wrap gap-3 items-center justify-between">
@@ -127,6 +149,7 @@ run(() => admin.load());
     <nav v-if="admin.saved" class="flex gap-2 flex-wrap">
       <button @click="navigatePage('shelf')">漫画书架</button
       ><button @click="navigatePage('personal')">个人中心</button>
+      <button @click="navigatePage('account')">我的账号</button>
     </nav>
     <button
       v-if="admin.saved"
@@ -135,7 +158,7 @@ run(() => admin.load());
     >
       <span class="max-w-32 truncate">{{ admin.name }}</span
       ><LogOut :size="16" />退出</button
-    ><small v-else>v0.5.0</small>
+    ><small v-else>v0.6.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -146,7 +169,7 @@ run(() => admin.load());
       <div class="chapter">
         COMICSHELF　/　{{ setup ? "PROLOGUE" : "WELCOME BACK" }}
       </div>
-      <h1>{{ setup ? "创建首位管理员" : "管理员登录" }}</h1>
+      <h1>{{ setup ? "创建首位管理员" : "登录 ComicShelf" }}</h1>
       <p>
         {{
           setup
@@ -162,7 +185,7 @@ run(() => admin.load());
           autocomplete="off"
       /></label>
       <label
-        >管理员账号<input
+        >账号<input
           v-model="username"
           autocomplete="username"
           required
@@ -181,11 +204,21 @@ run(() => admin.load());
       <button class="primary w-full" :disabled="busy">
         {{ busy ? "处理中…" : setup ? "创建并进入管理中心" : "登录" }}
       </button>
+      <button
+        v-if="!setup && admin.oidcEnabled"
+        type="button"
+        class="w-full"
+        @click="ssoLogin"
+      >
+        使用单点登录
+      </button>
+      <p v-if="!setup"><a href="/?local=1">本地账号登录入口</a></p>
     </form>
   </main>
+  <Account v-else-if="admin.page === 'account'" />
   <Personal v-else-if="admin.page === 'personal'" />
   <Shelf v-else-if="admin.page === 'shelf'" />
-  <main v-else-if="draft" class="panel">
+  <main v-else-if="draft && admin.canManage" class="panel">
     <aside>
       <button @click="admin.page = 'shelf'">← 返回漫画书架</button>
       <small class="chapter">管理中心</small>
@@ -201,6 +234,7 @@ run(() => admin.load());
           <LibraryBig />资源库
         </button>
         <button
+          v-if="admin.isAdmin"
           :class="{ selected: admin.page === 'settings' }"
           @click="
             admin.page = 'settings';
@@ -209,15 +243,37 @@ run(() => admin.load());
         >
           <SlidersHorizontal />系统设置</button
         ><button
+          v-if="admin.isAdmin"
           :class="{ selected: admin.page === 'history' }"
           @click="run(history)"
         >
           <History />变更记录
         </button>
+        <template v-if="admin.isAdmin"
+          ><button
+            :class="{ selected: admin.page === 'users' }"
+            @click="admin.page = 'users'"
+          >
+            用户与授权</button
+          ><button
+            :class="{ selected: admin.page === 'sso' }"
+            @click="admin.page = 'sso'"
+          >
+            单点登录</button
+          ><button
+            :class="{ selected: admin.page === 'security' }"
+            @click="admin.page = 'security'"
+          >
+            安全审计
+          </button></template
+        >
       </nav>
     </aside>
     <div class="min-w-0">
-      <Libraries v-if="admin.page === 'libraries'" />
+      <Users v-if="admin.page === 'users' && admin.isAdmin" />
+      <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
+      <SecurityEvents v-else-if="admin.page === 'security' && admin.isAdmin" />
+      <Libraries v-else-if="admin.page === 'libraries'" />
       <template v-else-if="admin.page === 'settings'"
         ><h1>系统设置</h1>
         <p>设置管理中心的站点名称和外观。</p>
@@ -294,7 +350,7 @@ run(() => admin.load());
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.5.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.6.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >

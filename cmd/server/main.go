@@ -74,7 +74,7 @@ func run() error {
 	srv := &http.Server{Addr: addr, Handler: router(pool, key), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
-	slog.Info("ComicShelf v0.5.0", "addr", addr)
+	slog.Info("ComicShelf v0.6.0", "addr", addr)
 	select {
 	case err := <-done:
 		return err

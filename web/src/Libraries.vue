@@ -120,6 +120,7 @@ act(load);
       <button aria-label="刷新" :disabled="busy" @click="act(load)">
         <RefreshCw :size="17" /></button
       ><button
+        v-if="admin.isAdmin"
         class="primary flex gap-2 items-center"
         @click="adding = !adding"
       >
@@ -130,7 +131,7 @@ act(load);
   <p class="flex items-center gap-2 mt-2">
     <ShieldCheck :size="17" />仅索引文件，源目录保持只读。
   </p>
-  <form v-if="adding" @submit.prevent="act(create)">
+  <form v-if="adding && admin.isAdmin" @submit.prevent="act(create)">
     <label
       >资源库名称<input
         v-model.trim="name"
