@@ -184,12 +184,12 @@ func (a api) catalog(g *gin.RouterGroup) {
 		if failed(c, e) {
 			return
 		}
-		text, images, e := scanner.ReadPart(dir, source, entry)
+		doc, e := scanner.ReadDocument(dir, source, entry)
 		if e != nil {
 			fail(c, 422, "章节不可用")
 			return
 		}
-		c.JSON(200, gin.H{"locator": entry, "text": text, "images": images})
+		c.JSON(200, gin.H{"locator": entry, "text": doc.Text, "images": doc.Images, "blocks": doc.Blocks})
 	})
 }
 func (a api) editMetadata(c *gin.Context) {

@@ -98,7 +98,7 @@ func (a api) initializeShelf(ctx context.Context) error {
 	return tx.Commit(ctx)
 }
 
-const shelfSelect = `SELECT t.id::text,t.root_id::text,t.title,t.author,t.description,t.aliases,t.tags,t.status,t.revision,t.created_at,t.updated_at,
+const shelfSelect = `SELECT t.id::text,t.root_id::text,t.title,t.chinese_title,t.translation_note,coalesce(nullif(t.chinese_title,''),t.title) AS display_title,t.author,t.description,t.aliases,t.tags,t.status,t.revision,t.created_at,t.updated_at,
  (t.cover_data IS NOT NULL) AS custom_cover,
  coalesce(t.cover_source::text,(SELECT s.id::text FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing AND s.issue='' ORDER BY b.position,s.relative_path LIMIT 1),'') AS cover,
  (SELECT count(*) FROM shelf_books b JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS books,
@@ -146,11 +146,11 @@ func (a api) listShelf(c *gin.Context) {
 	if n, e := strconv.Atoi(c.Query("size")); e == nil && n >= 1 && n <= 60 {
 		size = n
 	}
-	order := map[string]string{"title": "t.title,t.id", "added": "t.created_at DESC,t.id", "updated": "t.updated_at DESC,t.id", "random": "md5(t.id::text || $7),t.id"}[c.Query("sort")]
+	order := map[string]string{"title": "coalesce(nullif(t.chinese_title,''),t.title),t.id", "added": "t.created_at DESC,t.id", "updated": "t.updated_at DESC,t.id", "random": "md5(t.id::text || $7),t.id"}[c.Query("sort")]
 	if order == "" {
-		order = "t.title,t.id"
+		order = "coalesce(nullif(t.chinese_title,''),t.title),t.id"
 	}
-	where := ` WHERE ($1='' OR t.root_id::text=$1) AND ($2='' OR strpos(lower(t.title||' '||t.author||' '||array_to_string(t.aliases,' ')||' '||array_to_string(t.tags,' ')),lower($2))>0)
+	where := ` WHERE ($1='' OR t.root_id::text=$1) AND ($2='' OR strpos(lower(t.title||' '||t.chinese_title||' '||t.author||' '||array_to_string(t.aliases,' ')||' '||array_to_string(t.tags,' ')),lower($2))>0)
  AND ($3='' OR strpos(lower(t.author),lower($3))>0) AND ($4='' OR $4=ANY(t.tags)) AND ($5='' OR t.status=$5)
  AND ($6='' OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND s.format=$6))
  AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id)`
@@ -211,22 +211,33 @@ func (a api) shelfDetail(c *gin.Context) {
 func (a api) updateSeries(c *gin.Context) {
 	id := c.Param("id")
 	var p struct {
-		Revision    int64    `json:"revision"`
-		Title       string   `json:"title"`
-		Author      string   `json:"author"`
-		Description string   `json:"description"`
-		Aliases     []string `json:"aliases"`
-		Tags        []string `json:"tags"`
-		Status      string   `json:"status"`
-		Cover       string   `json:"cover"`
-		Image       string   `json:"image"`
-		ClearImage  bool     `json:"clear_image"`
+		Revision        int64    `json:"revision"`
+		Title           string   `json:"title"`
+		ChineseTitle    *string  `json:"chinese_title"`
+		TranslationNote *string  `json:"translation_note"`
+		Author          string   `json:"author"`
+		Description     string   `json:"description"`
+		Aliases         []string `json:"aliases"`
+		Tags            []string `json:"tags"`
+		Status          string   `json:"status"`
+		Cover           string   `json:"cover"`
+		Image           string   `json:"image"`
+		ClearImage      bool     `json:"clear_image"`
 	}
 	if !validUUID(id) || c.ShouldBindJSON(&p) != nil || p.Revision < 0 {
 		fail(c, 400, "无效的作品信息")
 		return
 	}
 	p.Title = strings.TrimSpace(p.Title)
+	for _, v := range []*string{p.ChineseTitle, p.TranslationNote} {
+		if v != nil {
+			*v = strings.TrimSpace(*v)
+			if utf8.RuneCountInString(*v) > 300 || strings.ContainsRune(*v, 0) {
+				fail(c, 400, "译名字段过长或含非法字符")
+				return
+			}
+		}
+	}
 	if p.Title == "" || len(p.Aliases) > 30 || len(p.Tags) > 30 || utf8.RuneCountInString(p.Description) > 4000 {
 		fail(c, 400, "请填写标题，简介最多 4000 字，别名和标签最多各 30 个")
 		return
@@ -281,7 +292,7 @@ func (a api) updateSeries(c *gin.Context) {
 			return
 		}
 	}
-	tag, e := tx.Exec(ctx, `UPDATE shelf_series SET title=$3,author=$4,description=$5,aliases=$6,tags=$7,status=$8,cover_source=nullif($9,'')::uuid,cover_data=CASE WHEN $11 THEN NULL WHEN $10::bytea IS NOT NULL THEN $10 ELSE cover_data END,updated_at=now(),revision=revision+1 WHERE id=$1::uuid AND revision=$2 AND merged_into IS NULL`, id, p.Revision, p.Title, p.Author, p.Description, p.Aliases, p.Tags, p.Status, p.Cover, image, p.ClearImage)
+	tag, e := tx.Exec(ctx, `UPDATE shelf_series SET chinese_title=coalesce($12,chinese_title),translation_note=coalesce($13,translation_note),title=$3,author=$4,description=$5,aliases=$6,tags=$7,status=$8,cover_source=nullif($9,'')::uuid,cover_data=CASE WHEN $11 THEN NULL WHEN $10::bytea IS NOT NULL THEN $10 ELSE cover_data END,updated_at=now(),revision=revision+1 WHERE id=$1::uuid AND revision=$2 AND merged_into IS NULL`, id, p.Revision, p.Title, p.Author, p.Description, p.Aliases, p.Tags, p.Status, p.Cover, image, p.ClearImage, p.ChineseTitle, p.TranslationNote)
 	if failed(c, e) {
 		return
 	}

@@ -16,10 +16,26 @@ import {
 } from "lucide-vue-next";
 import { request, useAdmin, ApiError } from "./store";
 import SourceCover from "./SourceCover.vue";
+import Reader from "./Reader.vue";
+const readerID = ref(""),
+  readerSource = ref("");
+function readBook(id: string, source = "") {
+  location.hash = "read/" + id + (source ? "?source=" + source : "");
+  route();
+}
+function closeReader(seriesId: string) {
+  readerID.value = "";
+  readerSource.value = "";
+  if (seriesId) open(seriesId);
+  else back();
+}
 type Work = {
   id: string;
   root_id: string;
   title: string;
+  chinese_title: string;
+  display_title: string;
+  translation_note: string;
   author: string;
   description: string;
   aliases: string[];
@@ -76,6 +92,8 @@ const mode = ref("grid"),
   saving = ref(false);
 const draft = ref({
   title: "",
+  chinese_title: "",
+  translation_note: "",
   author: "",
   description: "",
   aliases: "",
@@ -168,6 +186,16 @@ function back() {
   load();
 }
 function route() {
+  const reading = location.hash.match(
+    /^#read\/([a-f0-9-]{36})(?:\?source=([a-f0-9-]{36}))?$/i,
+  );
+  if (reading) {
+    readerID.value = reading[1]!;
+    readerSource.value = reading[2] || "";
+    return;
+  }
+  readerID.value = "";
+  readerSource.value = "";
   const id = location.hash.match(/^#work\/([a-f0-9-]{36})$/i)?.[1];
   if (id) {
     if (detail.value?.id !== id) open(id);
@@ -182,6 +210,8 @@ async function beginEdit() {
   const d = detail.value;
   draft.value = {
     title: d.title,
+    chinese_title: d.chinese_title || "",
+    translation_note: d.translation_note || "",
     author: d.author,
     description: d.description,
     aliases: d.aliases.join("，"),
@@ -319,7 +349,14 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <main class="panel shelf-shell">
+  <Reader
+    v-if="readerID"
+    :key="readerID + readerSource"
+    :book-id="readerID"
+    :source-id="readerSource"
+    @close="closeReader"
+  />
+  <main v-else class="panel shelf-shell">
     <aside>
       <small class="chapter">MY MANGA BOOKSHOP</small>
       <nav class="shelf-nav">
@@ -401,7 +438,18 @@ onUnmounted(() => {
           </div>
           <div>
             <span class="chapter">COMICSHELF / SERIES</span>
-            <h1>{{ detail.title }}</h1>
+            <h1>{{ detail.display_title || detail.title }}</h1>
+            <p
+              v-if="
+                detail.chinese_title && detail.chinese_title !== detail.title
+              "
+              class="original-title"
+            >
+              {{ detail.title }}
+            </p>
+            <small v-if="detail.translation_note">{{
+              detail.translation_note
+            }}</small>
             <p>
               {{ detail.author || "作者待补充" }} ·
               {{ detail.status || "状态未标注" }}
@@ -422,7 +470,7 @@ onUnmounted(() => {
               >{{ detail.books }} 册 · {{ detail.sources }} 个来源 ·
               {{ detail.pages.toLocaleString() }} 页</strong
             >
-            <p>卷册和来源已入库；在线阅读器将在 v0.4.0 开放。</p>
+            <p>选择下方卷册即可开始阅读，已有进度会自动恢复。</p>
           </div>
         </div>
         <form v-if="edit" class="work-editor" @submit.prevent="save">
@@ -434,7 +482,19 @@ onUnmounted(() => {
           </div>
           <div class="edit-grid">
             <label
-              >作品名称<input
+              >中文展示名<input
+                v-model="draft.chinese_title"
+                maxlength="300"
+                placeholder="优先显示；留空则使用原名"
+            /></label>
+            <label
+              >译名说明<input
+                v-model="draft.translation_note"
+                maxlength="300"
+                placeholder="例如：暂译，可手动修正"
+            /></label>
+            <label
+              >原始作品名称<input
                 v-model="draft.title"
                 required
                 maxlength="300" /></label
@@ -521,9 +581,7 @@ onUnmounted(() => {
               </p>
               <details>
                 <summary>
-                  {{
-                    detail.volumes.filter((x) => x.id === v.id).length
-                  }}
+                  {{ detail.volumes.filter((x) => x.id === v.id).length }}
                   个来源
                 </summary>
                 <div
@@ -540,9 +598,33 @@ onUnmounted(() => {
                     ><b v-else-if="s.issue">{{ s.issue }}</b></span
                   >
                   <p>{{ s.path }}</p>
+                  <button
+                    v-if="
+                      !s.missing && !s.issue && (s.pages > 0 || s.parts > 0)
+                    "
+                    @click="readBook(v.id, s.source_id)"
+                  >
+                    使用此来源阅读
+                  </button>
                 </div>
               </details>
             </div>
+            <button
+              v-if="!edit"
+              class="primary"
+              :disabled="
+                !detail.volumes.some(
+                  (s) =>
+                    s.id === v.id &&
+                    !s.missing &&
+                    !s.issue &&
+                    (s.pages > 0 || s.parts > 0),
+                )
+              "
+              @click="readBook(v.id)"
+            >
+              <BookOpen :size="16" />阅读
+            </button>
             <div v-if="edit" class="volume-actions">
               <button
                 type="button"
@@ -578,7 +660,7 @@ onUnmounted(() => {
               >合并到同库作品<select v-model="mergeTarget">
                 <option value="">选择目标作品</option>
                 <option v-for="w in mergeOptions" :key="w.id" :value="w.id">
-                  {{ w.title }}
+                  {{ w.display_title || w.title }}
                 </option></select
               ><button
                 :disabled="saving || !mergeTarget"
@@ -696,7 +778,13 @@ onUnmounted(() => {
               <span class="book-count">{{ w.books }} 册</span>
             </div>
             <div class="card-copy">
-              <strong>{{ w.title }}</strong>
+              <strong>{{ w.display_title || w.title }}</strong>
+              <p
+                v-if="w.chinese_title && w.chinese_title !== w.title"
+                class="original-title"
+              >
+                {{ w.title }}
+              </p>
               <p>{{ w.author || "作者待补充" }}</p>
               <small v-if="mode === 'list'"
                 >{{ w.status || "状态未标注" }} ·
@@ -869,6 +957,17 @@ onUnmounted(() => {
 }
 .card-copy strong {
   font-size: 16px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.original-title {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+}
+.card-copy .original-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

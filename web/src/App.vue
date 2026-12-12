@@ -116,7 +116,7 @@ run(() => admin.load());
       <span class="max-w-32 truncate">{{ admin.name }}</span><LogOut
         :size="16"
       />退出</button
-    ><small v-else>v0.3.0</small>
+    ><small v-else>v0.4.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -273,7 +273,7 @@ run(() => admin.load());
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.3.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.4.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >

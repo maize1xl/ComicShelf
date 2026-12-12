@@ -20,9 +20,14 @@ func (a api) coverHandler() gin.HandlerFunc {
 			return
 		}
 		page := 1
-		reading := c.Param("page") != ""
+		pageParam := c.Param("page")
+		epubImage := c.Param("image") != ""
+		if epubImage {
+			pageParam = c.Param("part")
+		}
+		reading := pageParam != ""
 		if reading {
-			n, e := strconv.ParseUint(c.Param("page"), 10, 31)
+			n, e := strconv.ParseUint(pageParam, 10, 31)
 			if e != nil || n == 0 {
 				fail(c, 400, "页码从 1 开始")
 				return
@@ -38,6 +43,21 @@ func (a api) coverHandler() gin.HandlerFunc {
 		}
 		if failed(c, err) {
 			return
+		}
+		if epubImage {
+			n, e := strconv.Atoi(c.Param("image"))
+			if e != nil || n < 1 || format != "EPUB" {
+				fail(c, 400, "无效的章节图片")
+				return
+			}
+			_, images, e := scanner.ReadPart(dir, relative, entry)
+			if e != nil || n > len(images) {
+				fail(c, 404, "章节图片不存在")
+				return
+			}
+			entry = images[n-1]
+			format = "ZIP"
+			hint = ""
 		}
 		settings, err := a.q.Settings(ctx)
 		if failed(c, err) {

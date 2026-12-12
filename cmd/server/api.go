@@ -61,7 +61,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.3.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.4.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {

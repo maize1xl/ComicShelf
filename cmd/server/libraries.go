@@ -22,6 +22,8 @@ func (a api) libraries(g *gin.RouterGroup) {
 	handler := a.coverHandler()
 	g.GET("/sources/:id/cover", handler)
 	g.GET("/sources/:id/pages/:page", handler)
+	g.GET("/sources/:id/parts/:part/images/:image", handler)
+	a.reader(g)
 	slot := make(chan struct{}, 1)
 	var scans sync.Map
 	g.POST("/libraries/:id/cancel", func(c *gin.Context) {

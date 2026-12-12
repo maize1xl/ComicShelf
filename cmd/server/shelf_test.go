@@ -81,8 +81,13 @@ func testShelf(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	}
 	base := "/api/v1/shelf/" + id
 	metadata := map[string]any{"revision": after.Revision, "title": "稳定作品", "author": "测试作者", "description": "保留的简介", "tags": []string{"奇幻"}, "aliases": []string{"另一个名字"}, "status": "已完结", "cover": after.Volumes[0].SourceID}
+	metadata["chinese_title"] = "星光档案"
+	metadata["translation_note"] = "测试暂译"
 	send(base, metadata, 204)
 	send(base, metadata, 409)
+	if len(list("q=星光档案")) != 1 || len(list("q=稳定作品")) != 1 {
+		t.Fatal("bilingual title search failed")
+	}
 	if len(list("q=另一个名字&tag=奇幻&format=ZIP&status=已完结")) != 1 {
 		t.Fatal("combined filters")
 	}

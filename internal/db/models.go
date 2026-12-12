@@ -35,6 +35,22 @@ type LibraryRoot struct {
 	Reused    int32              `json:"reused"`
 }
 
+type ReadingProgress struct {
+	UserID       pgtype.UUID        `json:"user_id"`
+	BookID       pgtype.UUID        `json:"book_id"`
+	SourceID     pgtype.UUID        `json:"source_id"`
+	MediaVersion int64              `json:"media_version"`
+	Page         int32              `json:"page"`
+	OffsetRatio  float64            `json:"offset_ratio"`
+	Locator      string             `json:"locator"`
+	Completed    bool               `json:"completed"`
+	Mode         string             `json:"mode"`
+	Direction    string             `json:"direction"`
+	Fit          string             `json:"fit"`
+	Revision     int64              `json:"revision"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type SettingsHistory struct {
 	Revision  int64              `json:"revision"`
 	Actor     pgtype.UUID        `json:"actor"`
@@ -61,21 +77,23 @@ type ShelfEdition struct {
 }
 
 type ShelfSeries struct {
-	ID          pgtype.UUID        `json:"id"`
-	RootID      pgtype.UUID        `json:"root_id"`
-	MatchKey    string             `json:"match_key"`
-	Title       string             `json:"title"`
-	Author      string             `json:"author"`
-	Description string             `json:"description"`
-	Aliases     []string           `json:"aliases"`
-	Tags        []string           `json:"tags"`
-	Status      string             `json:"status"`
-	CoverSource pgtype.UUID        `json:"cover_source"`
-	CoverData   []byte             `json:"cover_data"`
-	MergedInto  pgtype.UUID        `json:"merged_into"`
-	Revision    int64              `json:"revision"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	ID              pgtype.UUID        `json:"id"`
+	RootID          pgtype.UUID        `json:"root_id"`
+	MatchKey        string             `json:"match_key"`
+	Title           string             `json:"title"`
+	Author          string             `json:"author"`
+	Description     string             `json:"description"`
+	Aliases         []string           `json:"aliases"`
+	Tags            []string           `json:"tags"`
+	Status          string             `json:"status"`
+	CoverSource     pgtype.UUID        `json:"cover_source"`
+	CoverData       []byte             `json:"cover_data"`
+	MergedInto      pgtype.UUID        `json:"merged_into"`
+	Revision        int64              `json:"revision"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	ChineseTitle    string             `json:"chinese_title"`
+	TranslationNote string             `json:"translation_note"`
 }
 
 type Source struct {

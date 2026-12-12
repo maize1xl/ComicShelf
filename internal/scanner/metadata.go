@@ -14,35 +14,49 @@ import (
 	"strings"
 )
 
+type EPUBBlock struct {
+	Text  string `json:"text,omitempty"`
+	Image int    `json:"image,omitempty"`
+}
+type EPUBDocument struct {
+	Text   string      `json:"text"`
+	Images []string    `json:"images"`
+	Blocks []EPUBBlock `json:"blocks"`
+}
+
 func ReadPart(dir, source, entry string) (string, []string, error) {
+	doc, e := ReadDocument(dir, source, entry)
+	return doc.Text, doc.Images, e
+}
+func ReadDocument(dir, source, entry string) (EPUBDocument, error) {
 	canonical, e := Canonical(dir)
 	if e != nil || canonical != dir || !fs.ValidPath(source) || !fs.ValidPath(entry) || strings.ContainsAny(source+entry, "\\:\x00") {
-		return "", nil, fs.ErrInvalid
+		return EPUBDocument{}, fs.ErrInvalid
 	}
 	root, e := os.OpenRoot(dir)
 	if e != nil {
-		return "", nil, e
+		return EPUBDocument{}, e
 	}
 	defer root.Close()
 	p := filepath.FromSlash(source)
 	stat, e := root.Lstat(p)
 	if e != nil || !stat.Mode().IsRegular() {
-		return "", nil, fs.ErrInvalid
+		return EPUBDocument{}, fs.ErrInvalid
 	}
 	f, e := root.Open(p)
 	if e != nil {
-		return "", nil, e
+		return EPUBDocument{}, e
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil || !os.SameFile(info, stat) {
-		return "", nil, fs.ErrInvalid
+		return EPUBDocument{}, fs.ErrInvalid
 	}
 	z, e := zip.NewReader(f, info.Size())
 	if e != nil {
-		return "", nil, e
+		return EPUBDocument{}, e
 	}
-	return epubPart(z, entry)
+	return epubDocument(z, entry)
 }
 func comicInfo(z *zip.Reader) Metadata {
 	var x struct{ Series, Writer, Publisher, Number, LanguageISO, Translator string }
@@ -101,27 +115,39 @@ func localHref(base, href string) string {
 
 // Only return text and in-archive images. Never serve active XHTML to the browser.
 func epubPart(z *zip.Reader, entry string) (string, []string, error) {
+	doc, e := epubDocument(z, entry)
+	return doc.Text, doc.Images, e
+}
+func epubDocument(z *zip.Reader, entry string) (EPUBDocument, error) {
 	if imageFile(entry) {
-		return "", []string{entry}, nil
+		return EPUBDocument{Images: []string{entry}, Blocks: []EPUBBlock{{Image: 1}}}, nil
 	}
 	r, e := z.Open(entry)
 	if e != nil {
-		return "", nil, e
+		return EPUBDocument{}, e
 	}
 	defer r.Close()
 	data, e := io.ReadAll(io.LimitReader(r, 4<<20+1))
 	if e != nil || len(data) > 4<<20 {
-		return "", nil, ErrCoverLimit
+		return EPUBDocument{}, ErrCoverLimit
 	}
 	t := html.NewTokenizer(strings.NewReader(string(data)))
 	var text strings.Builder
+	var chunk strings.Builder
+	var blocks []EPUBBlock
+	flush := func() {
+		if s := strings.TrimSpace(chunk.String()); s != "" {
+			blocks = append(blocks, EPUBBlock{Text: s})
+		}
+		chunk.Reset()
+	}
 	var images []string
 	skip := ""
 	for {
 		kind := t.Next()
 		if kind == html.ErrorToken {
 			if t.Err() != io.EOF {
-				return "", nil, t.Err()
+				return EPUBDocument{}, t.Err()
 			}
 			break
 		}
@@ -135,6 +161,7 @@ func epubPart(z *zip.Reader, entry string) (string, []string, error) {
 		switch kind {
 		case html.TextToken:
 			text.WriteString(tok.Data)
+			chunk.WriteString(tok.Data)
 		case html.StartTagToken, html.SelfClosingTagToken:
 			switch tok.Data {
 			case "script", "style", "head":
@@ -143,12 +170,15 @@ func epubPart(z *zip.Reader, entry string) (string, []string, error) {
 				}
 			case "p", "br", "h1", "h2", "div":
 				text.WriteByte('\n')
+				chunk.WriteByte('\n')
 			case "img", "image":
 				for _, a := range tok.Attr {
 					if a.Key == "src" || a.Key == "href" || a.Key == "xlink:href" {
 						p := localHref(entry, a.Val)
 						if imageFile(p) && len(images) < 512 {
+							flush()
 							images = append(images, p)
+							blocks = append(blocks, EPUBBlock{Image: len(images)})
 						}
 					}
 				}
@@ -156,7 +186,8 @@ func epubPart(z *zip.Reader, entry string) (string, []string, error) {
 		}
 	}
 	if text.Len() == 0 && len(images) == 0 {
-		return "", nil, errors.New("empty spine part")
+		return EPUBDocument{}, errors.New("empty spine part")
 	}
-	return strings.TrimSpace(text.String()), images, nil
+	flush()
+	return EPUBDocument{Text: strings.TrimSpace(text.String()), Images: images, Blocks: blocks}, nil
 }
