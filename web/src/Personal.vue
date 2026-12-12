@@ -103,6 +103,40 @@ async function deleteRecords() {
   await refresh();
   notice.value = `已删除 ${result.deleted} 条${tab.value === "history" ? "阅读历史" : "阅读进度"}，漫画文件未改变`;
 }
+const activityDays = computed(() => {
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const end = new Date(today + "T00:00:00Z");
+  const counts = new Map(
+    (overview.value?.activity || []).map((d) => [d.day, d.books]),
+  );
+  return Array.from({ length: 30 }, (_, index) => {
+    const value = new Date(end);
+    value.setUTCDate(value.getUTCDate() - 29 + index);
+    const day = value.toISOString().slice(0, 10);
+    const books = counts.get(day) || 0;
+    return {
+      day,
+      label: `${value.getUTCMonth() + 1}/${value.getUTCDate()}`,
+      books,
+      level: books === 0 ? 0 : books <= 2 ? 1 : books <= 5 ? 2 : 3,
+      today: day === today,
+    };
+  });
+});
+const activeDays = computed(
+  () => activityDays.value.filter((d) => d.books > 0).length,
+);
+async function filterDay(day: string) {
+  if (busy.value) return;
+  date.value = day;
+  page.value = 1;
+  await run(loadItems);
+}
 const activeList = computed(() =>
   overview.value?.lists.find((l) => l.id === listID.value),
 );
@@ -253,36 +287,78 @@ onMounted(() => run(refresh));
 </script>
 <template>
   <main class="panel personal-shell">
-    <aside>
-      <small class="chapter">COMICSHELF / MY SPACE</small>
-      <h2>我的阅读时光</h2>
-      <p>故事读到哪里，都为你记着。</p>
-      <nav>
+    <section class="personal-main">
+      <div class="personal-heading">
+        <div>
+          <small class="chapter">MY READING SPACE</small>
+          <h1>个人阅读中心</h1>
+          <p class="personal-subtitle">接着读，也回顾每一天的阅读足迹。</p>
+        </div>
+        <button :disabled="busy" @click="run(refresh)">刷新</button>
+      </div>
+      <div v-if="!['history', 'preferences'].includes(tab)" class="personal-stats">
+        <article v-for="[key, label] in stats" :key="key">
+          <strong>{{ overview?.stats[key] ?? 0 }}</strong
+          ><span>{{ label }}</span>
+        </article>
+      </div>
+      <nav class="personal-tabs" aria-label="个人中心分类">
         <button
           v-for="[id, label] in tabs"
           :key="id"
           :class="{ selected: tab === id }"
+          :aria-current="tab === id ? 'page' : undefined"
           :disabled="busy"
           @click="choose(id)"
         >
           {{ label }}
         </button>
       </nav>
-    </aside>
-    <section class="personal-main">
-      <div class="personal-heading">
-        <div>
-          <small class="chapter">YOUR NEXT CHAPTER</small>
-          <h1>个人阅读中心</h1>
+      <section v-if="tab === 'history' && overview" class="personal-activity">
+        <div class="activity-heading">
+          <div>
+            <h2>近 30 天阅读活动</h2>
+            <p>点击日期查看当天记录 · 北京时间</p>
+          </div>
+          <div class="activity-summary">
+            <span
+              >活跃 <strong>{{ activeDays }}</strong> 天</span
+            ><span
+              >读过
+              <strong>{{ overview.stats.recent_books || 0 }}</strong> 册</span
+            >
+          </div>
         </div>
-        <button :disabled="busy" @click="run(refresh)">刷新</button>
-      </div>
-      <div class="personal-stats">
-        <article v-for="[key, label] in stats" :key="key">
-          <strong>{{ overview?.stats[key] ?? 0 }}</strong
-          ><span>{{ label }}</span>
-        </article>
-      </div>
+        <div class="activity-days" role="group" aria-label="最近30天阅读日期">
+          <button
+            v-for="d in activityDays"
+            :key="d.day"
+            :class="[
+              'activity-day',
+              'activity-level-' + d.level,
+              { 'is-selected': date === d.day, 'is-today': d.today },
+            ]"
+            :disabled="busy"
+            :aria-pressed="date === d.day"
+            :aria-label="`${d.day}${d.today ? ' 今天' : ''}，读过${d.books}册，筛选当天历史`"
+            :title="`${d.day} · ${d.books}册`"
+            @click="filterDay(d.day)"
+          >
+            <span>{{ d.label }}</span
+            ><strong>{{ d.books || "—" }}</strong
+            ><small>{{ d.today ? "今天" : "册" }}</small>
+          </button>
+        </div>
+        <div class="activity-footer">
+          <span class="activity-legend"
+            >阅读量 <i class="activity-level-0"></i
+            ><i class="activity-level-1"></i><i class="activity-level-2"></i
+            ><i class="activity-level-3"></i> 少 → 多</span
+          ><button :disabled="busy || !date" @click="filterDay('')">
+            查看全部历史
+          </button>
+        </div>
+      </section>
       <p v-if="error" role="alert">
         {{ error }}
         <button :disabled="busy" @click="run(refresh)">重新加载</button>
@@ -400,7 +476,11 @@ onMounted(() => run(refresh));
           </form>
           <h2>
             {{ tabs.find((t) => t[0] === tab)?.[1] }}
-            <small>{{ total }}项</small>
+            <small
+              >{{ total }} 项<span v-if="tab === 'history' && date">
+                · {{ date }}</span
+              ></small
+            >
           </h2>
           <div v-if="deletable && items.length" class="record-toolbar">
             <label
@@ -655,16 +735,6 @@ onMounted(() => run(refresh));
               下一页
             </button>
           </div>
-          <section v-if="tab === 'history'" class="personal-activity">
-            <h2>近30天阅读活动</h2>
-            <p>每个日期统计当天读过的不同卷册；不推算阅读时长。</p>
-            <div class="activity-days">
-              <span v-for="d in overview.activity" :key="d.day"
-                >{{ d.day }} <strong>{{ d.books }}册</strong></span
-              >
-              <p v-if="!overview.activity.length">暂无阅读活动</p>
-            </div>
-          </section>
         </template>
       </template>
     </section>
@@ -672,28 +742,52 @@ onMounted(() => run(refresh));
 </template>
 <style scoped>
 .personal-shell {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 32px;
-}
-.personal-shell nav {
-  display: flex;
-  flex-direction: column !important;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.personal-shell aside {
-  grid-area: 1/1;
-  padding: 16px;
+  display: block;
 }
 .personal-main {
-  grid-area: 1/2/3/3;
   min-width: 0;
-  margin-top: 0;
-  padding: 24px;
+  margin: 0;
+  padding: 0;
+}
+.personal-subtitle {
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+.personal-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px;
+  margin: 24px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  scrollbar-width: thin;
+}
+.personal-tabs button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.personal-tabs button.selected {
+  background: var(--tint);
+  color: var(--brand);
+  font-weight: 700;
+}
+.personal-tabs button:hover {
+  background: var(--tint);
+}
+.personal-heading > button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  min-height: 44px;
+  padding: 10px 18px;
 }
 .personal-shell::after {
-  grid-area: 2/1;
+  display: none;
 }
 .personal-filter,
 .list-editor form,
@@ -984,18 +1078,143 @@ onMounted(() => run(refresh));
     flex: 1;
   }
 }
-.activity-days {
+.personal-activity {
+  margin: 0 0 24px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+.activity-heading,
+.activity-summary,
+.activity-footer {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
 }
-.activity-days span {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px;
+.activity-heading h2 {
+  font-size: 18px;
+  margin: 0;
 }
-.personal-activity {
-  margin-top: 32px;
+.activity-heading p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.activity-summary {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 18px;
+}
+.activity-summary strong {
+  font-size: 22px;
+  color: var(--ink);
+}
+.activity-days {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 8px;
+  margin: 20px 0 16px;
+}
+.activity-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 76px;
+  padding: 8px 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.activity-day span {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.activity-day strong {
+  font-size: 17px;
+}
+.activity-day small {
+  font-size: 10px;
+}
+.activity-level-0 {
+  background: var(--bg);
+  color: var(--muted);
+}
+.activity-level-1 {
+  background: light-dark(#eef0ff, #292d4d);
+  color: light-dark(#515ca6, #c0c7ff);
+}
+.activity-level-2 {
+  background: light-dark(#cbd2ff, #464d87);
+  color: light-dark(#303b80, #eef0ff);
+}
+.activity-level-3 {
+  background: light-dark(#5b65d8, #727ee8);
+  color: #fff;
+}
+.activity-day.is-selected {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.activity-day:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.activity-day.is-today span {
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.activity-legend {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.activity-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.activity-footer button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+@media (min-width: 1200px) {
+  .personal-stats {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1600px) {
+  .activity-days {
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .personal-activity {
+    padding: 16px;
+  }
+  .activity-days {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .activity-day {
+    min-height: 64px;
+  }
+  .personal-tabs {
+    margin: 18px 0;
+  }
+  .personal-tabs button {
+    padding: 10px 14px;
+  }
 }
 .personal-card label {
   margin-top: 16px;
@@ -1034,26 +1253,6 @@ onMounted(() => run(refresh));
   }
   .personal-card-footer .reading-state select {
     font-size: 16px;
-  }
-  .personal-shell {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-  .personal-shell aside {
-    grid-area: 1/1;
-  }
-  .personal-shell::after {
-    grid-area: 2/1;
-    height: 220px;
-    aspect-ratio: auto;
-  }
-  .personal-main {
-    grid-area: 3/1;
-    padding: 16px;
-  }
-  .personal-shell nav {
-    flex-direction: row !important;
-    flex-wrap: wrap;
   }
   .personal-heading h1 {
     font-size: 26px;

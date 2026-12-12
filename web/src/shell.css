@@ -569,6 +569,106 @@ body:has(.app-layout) {
     flex-shrink: 0;
   }
 }
+/* Character decoration stays outside the interactive content area. */
+.app-content::after {
+  content: "";
+  display: block;
+  height: 260px;
+  margin-top: 24px;
+  background: url("./character.webp") right bottom / auto 100% no-repeat;
+  pointer-events: none;
+}
+@media (min-width: 1280px) {
+  .app-content {
+    padding-right: 250px;
+  }
+  .app-content::after {
+    position: fixed;
+    right: 16px;
+    bottom: 12px;
+    width: 220px;
+    height: min(560px, 70dvh);
+    margin: 0;
+    background-position: center bottom;
+    background-size: contain;
+  }
+}
+@media (max-width: 600px) {
+  .app-content::after {
+    height: 220px;
+    margin-top: 20px;
+  }
+}
+/* Shared fields: keep native keyboard/picker behavior across every page. */
+:root
+  #app
+  :is(
+    select,
+    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+        [type="file"]
+      ):not([type="hidden"])
+  ) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: var(--card);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  box-shadow: none;
+}
+:root #app select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 19px) 50%,
+    calc(100% - 14px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+:root #app select option {
+  color: var(--ink);
+  background: var(--card);
+}
+:root #app :is(select, textarea, input):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+:root #app :is(select, textarea, input):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+@media (max-width: 900px) {
+  :root
+    #app
+    :is(
+      select,
+      textarea,
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+          [type="file"]
+        ):not([type="hidden"])
+    ) {
+    min-height: 46px;
+    font-size: 16px;
+  }
+}
+@media (forced-colors: active) {
+  :root #app select:not([multiple]):not([size]) {
+    appearance: auto;
+    background-image: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar {
     transition: none;

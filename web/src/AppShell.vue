@@ -203,7 +203,6 @@ onBeforeUnmount(() => {
         </button>
       </details>
     </nav>
-    <div class="sidebar-character" aria-hidden="true"></div>
     <button
       class="sidebar-profile"
       @click="navigate('account')"
