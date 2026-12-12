@@ -80,6 +80,8 @@ func TestFoundation(t *testing.T) {
 	}
 	check("GET", "/health", "", 200)
 	const api = "/api/v1/"
+	check("GET", api+"account/avatar", "", 401)
+	check("PUT", api+"account/avatar", `{}`, 401)
 	check("GET", api+"personal", "", 401)
 	check("PUT", api+"personal/preferences", "{}", 401)
 	check("POST", api+"personal/bookmarks", "{}", 401)

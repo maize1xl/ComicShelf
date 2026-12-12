@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { request, ApiError, useAdmin } from "./store";
 import Operations from "./Operations.vue";
 type Root = {
@@ -58,9 +58,15 @@ async function clearCache() {
   await loadCache();
   notice.value = "图片缓存已清理，之后按需重新生成。";
 }
-const emit = defineEmits<{ openLibrary: [id: string] }>();
+const props = withDefaults(defineProps<{ initialTab?: string }>(), {
+  initialTab: "overview",
+});
+const emit = defineEmits<{
+  openLibrary: [id: string];
+  navigate: [page: string];
+}>();
 const admin = useAdmin(),
-  tab = ref("overview"),
+  tab = ref(props.initialTab),
   roots = ref<Root[]>([]),
   counts = ref<{ state: string; count: number }[]>([]),
   tasks = ref<Task[]>([]),
@@ -74,6 +80,23 @@ const admin = useAdmin(),
   page = ref(1),
   total = ref(0),
   editing = ref("");
+watch(
+  () => props.initialTab,
+  (value) => {
+    tab.value = value;
+  },
+);
+watch(tab, (value) => {
+  emit("navigate", value === "overview" ? "management" : value);
+  if (value === "cache" && admin.isAdmin) void run(loadCache);
+});
+const pageTitles: Record<string, string> = {
+  overview: "运行概览",
+  tasks: "扫描任务",
+  schedules: "计划扫描",
+  cache: "图片缓存",
+  operations: "运行诊断",
+};
 const labels: Record<string, string> = {
   queued: "排队中",
   running: "扫描中",
@@ -184,6 +207,7 @@ async function filter() {
 }
 onMounted(async () => {
   await run(load);
+  if (tab.value === "cache" && admin.isAdmin) await run(loadCache);
   if (!alive) return;
   events = new EventSource("/api/v1/tasks/events");
   events.addEventListener("refresh", () => {
@@ -203,7 +227,7 @@ onUnmounted(() => {
     <div class="management-heading">
       <div>
         <small class="chapter">COMICSHELF / OPERATIONS</small>
-        <h1>管理概览与任务</h1>
+        <h1>{{ pageTitles[tab] }}</h1>
       </div>
       <button
         :disabled="busy"

@@ -52,6 +52,7 @@ export const useAdmin = defineStore("admin", {
     role: "reader",
     id: "",
     displayName: "",
+    avatarVersion: "",
     oidcEnabled: false,
     autoLogin: false,
     saved: null as Settings | null,
@@ -72,11 +73,13 @@ export const useAdmin = defineStore("admin", {
           username: string;
           role: string;
           display_name: string;
+          avatar_version: string;
         }>("me");
         this.name = me.username;
         this.id = me.id;
         this.role = me.role;
         this.displayName = me.display_name;
+        this.avatarVersion = me.avatar_version || "";
         this.saved = await request<Settings>(
           this.role === "admin" ? "settings" : "appearance",
         );

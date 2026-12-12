@@ -1,19 +1,37 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from "vue";
 function followHash() {
-  if (
-    admin.saved &&
-    (location.hash === "#account" ||
-      location.hash === "#personal" ||
-      location.hash === "" ||
-      /^#(?:read|work)\//.test(location.hash))
-  )
-    admin.page =
-      location.hash === "#account"
-        ? "account"
-        : location.hash === "#personal"
-          ? "personal"
-          : "shelf";
+  if (!admin.saved) return;
+  const page = location.hash.startsWith("#page/")
+    ? location.hash.slice(6)
+    : location.hash === "#account"
+      ? "account"
+      : location.hash === "#personal"
+        ? "personal"
+        : "shelf";
+  const allowed = [
+    "shelf",
+    "personal",
+    "account",
+    ...(admin.canManage
+      ? ["management", "libraries", "tasks", "schedules"]
+      : []),
+    ...(admin.isAdmin
+      ? [
+          "settings",
+          "history",
+          "integrations",
+          "pt",
+          "users",
+          "sso",
+          "security",
+          "cache",
+          "operations",
+        ]
+      : []),
+  ];
+  admin.page = allowed.includes(page) ? page : "shelf";
+  if (admin.page === "history") void run(history);
 }
 onMounted(() => window.addEventListener("hashchange", followHash));
 onBeforeUnmount(() => window.removeEventListener("hashchange", followHash));
@@ -34,9 +52,24 @@ function ssoLogin() {
   );
 }
 function navigatePage(page: string) {
-  location.hash = ["personal", "account"].includes(page) ? page : "";
+  location.hash =
+    page === "shelf"
+      ? ""
+      : ["personal", "account"].includes(page)
+        ? page
+        : "page/" + page;
   admin.page = page;
+  if (page === "history") void run(history);
+  window.scrollTo({ top: 0 });
 }
+function toggleTheme() {
+  const dark =
+    document.documentElement.dataset.theme === "dark" ||
+    (document.documentElement.dataset.theme === "system" &&
+      matchMedia("(prefers-color-scheme: dark)").matches);
+  if (draft.value) draft.value.theme = dark ? "light" : "dark";
+}
+import AppShell from "./AppShell.vue";
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
   LibraryBig,
@@ -136,297 +169,270 @@ async function logout() {
   entries.value = [];
   await admin.load();
 }
+watch(
+  () => admin.page,
+  (page) => {
+    if (
+      admin.saved &&
+      !["shelf", "personal", "account"].includes(page) &&
+      location.hash !== "#page/" + page
+    )
+      location.hash = "page/" + page;
+  },
+);
 run(() => admin.load()).then(() => {
+  followHash();
   if (location.hash === "#login-error")
     error.value =
       "单点登录未完成：身份未绑定、账号未启用或认证校验失败。可使用本地账号登录后检查配置。";
 });
 </script>
 <template>
-  <header class="flex flex-wrap gap-3 items-center justify-between">
-    <div class="flex items-center gap-3 min-w-0">
-      <span class="logo"><LibraryBig /></span
-      ><strong class="truncate">{{
-        admin.saved?.site_name || "ComicShelf"
-      }}</strong>
-    </div>
-    <nav v-if="admin.saved" class="flex gap-2 flex-wrap">
-      <button @click="navigatePage('shelf')">漫画书架</button
-      ><button @click="navigatePage('personal')">个人中心</button>
-      <button @click="navigatePage('account')">我的账号</button>
-    </nav>
-    <button
+  <div :class="{ 'app-layout': admin.saved }">
+    <AppShell
       v-if="admin.saved"
-      @click="run(logout)"
-      class="flex items-center gap-2 shrink-0"
+      @navigate="navigatePage"
+      @logout="run(logout)"
+      @theme="toggleTheme"
+    />
+    <header
+      v-if="!admin.saved"
+      class="flex flex-wrap gap-3 items-center justify-between"
     >
-      <span class="max-w-32 truncate">{{ admin.name }}</span
-      ><LogOut :size="16" />退出</button
-    ><small v-else>v0.11.0</small>
-  </header>
-  <main v-if="!admin.saved" class="auth">
-    <section v-if="admin.page === 'loading'">
-      {{ busy ? "正在连接…" : error }}
-      <button v-if="!busy" @click="run(() => admin.load())">重试</button>
-    </section>
-    <form v-else @submit.prevent="run(auth)">
-      <div class="chapter">
-        COMICSHELF　/　{{ setup ? "PROLOGUE" : "WELCOME BACK" }}
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="logo"><LibraryBig /></span
+        ><strong class="truncate">ComicShelf</strong>
       </div>
-      <h1>{{ setup ? "创建首位管理员" : "登录 ComicShelf" }}</h1>
-      <p>
-        {{
-          setup
-            ? "使用部署时设置的初始化密钥完成首次配置。"
-            : "欢迎回来，喜欢的故事都在书架等你。"
-        }}
-      </p>
-      <label v-if="setup"
-        >初始化密钥<input
-          type="password"
-          v-model="key"
-          required
-          autocomplete="off"
-      /></label>
-      <label
-        >账号<input
-          v-model="username"
-          autocomplete="username"
-          required
-          maxlength="48"
-      /></label>
-      <label
-        >密码<input
-          type="password"
-          v-model="password"
-          :autocomplete="setup ? 'new-password' : 'current-password'"
-          required
-          minlength="6"
-      /></label>
-      <p v-if="setup">至少 6 个字符，最多 72 字节。</p>
-      <p role="alert">{{ error }}</p>
-      <button class="primary w-full" :disabled="busy">
-        {{ busy ? "处理中…" : setup ? "创建并进入管理中心" : "登录" }}
-      </button>
-      <button
-        v-if="!setup && admin.oidcEnabled"
-        type="button"
-        class="w-full"
-        @click="ssoLogin"
-      >
-        使用单点登录
-      </button>
-      <p v-if="!setup"><a href="/?local=1">本地账号登录入口</a></p>
-    </form>
-  </main>
-  <Account v-else-if="admin.page === 'account'" />
-  <Personal v-else-if="admin.page === 'personal'" />
-  <Shelf v-else-if="admin.page === 'shelf'" />
-  <main
-    v-else-if="draft && admin.canManage"
-    class="panel"
-    :class="{
-      'operations-panel': ['management', 'integrations', 'pt'].includes(
-        admin.page,
-      ),
-    }"
-  >
-    <aside>
-      <button @click="admin.page = 'shelf'">← 返回漫画书架</button>
-      <small class="chapter">管理中心</small>
-      <nav class="flex flex-wrap md:flex-col gap-2">
-        <button
-          :class="{ selected: admin.page === 'management' }"
-          @click="admin.page = 'management'"
-        >
-          概览与任务
-        </button>
-        <button
-          :class="{ selected: admin.page === 'libraries' }"
-          @click="
-            admin.page = 'libraries';
-            selectedLibrary = '';
-            error = '';
-            notice = '';
-          "
-        >
-          <LibraryBig />资源库
-        </button>
-        <button
-          v-if="admin.isAdmin"
-          :class="{ selected: admin.page === 'settings' }"
-          @click="
-            admin.page = 'settings';
-            notice = '';
-          "
-        >
-          <SlidersHorizontal />系统设置</button
-        ><button
-          v-if="admin.isAdmin"
-          :class="{ selected: admin.page === 'history' }"
-          @click="run(history)"
-        >
-          <History />变更记录
-        </button>
-        <button
-          v-if="admin.isAdmin"
-          :class="{ selected: admin.page === 'integrations' }"
-          @click="admin.page = 'integrations'"
-        >
-          MCP与开放接口
-        </button>
-        <button
-          v-if="admin.isAdmin"
-          :class="{ selected: admin.page === 'pt' }"
-          @click="admin.page = 'pt'"
-        >
-          PT与订阅
-        </button>
-        <template v-if="admin.isAdmin"
-          ><button
-            :class="{ selected: admin.page === 'users' }"
-            @click="admin.page = 'users'"
-          >
-            用户与授权</button
-          ><button
-            :class="{ selected: admin.page === 'sso' }"
-            @click="admin.page = 'sso'"
-          >
-            单点登录</button
-          ><button
-            :class="{ selected: admin.page === 'security' }"
-            @click="admin.page = 'security'"
-          >
-            安全审计
-          </button></template
-        >
+      <nav v-if="admin.saved" class="flex gap-2 flex-wrap">
+        <button @click="navigatePage('shelf')">漫画书架</button
+        ><button @click="navigatePage('personal')">个人中心</button>
+        <button @click="navigatePage('account')">我的账号</button>
       </nav>
-    </aside>
-    <div class="min-w-0">
-      <Management
-        v-if="admin.page === 'management'"
-        @open-library="
-          (id) => {
-            selectedLibrary = id;
-            admin.page = 'libraries';
-          }
-        "
-      />
-      <Users v-else-if="admin.page === 'users' && admin.isAdmin" />
-      <Integrations
-        v-else-if="admin.page === 'integrations' && admin.isAdmin"
-      />
-      <PT v-else-if="admin.page === 'pt' && admin.isAdmin" />
-      <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
-      <SecurityEvents v-else-if="admin.page === 'security' && admin.isAdmin" />
-      <Libraries
-        v-else-if="admin.page === 'libraries'"
-        :initial-root="selectedLibrary"
-      />
-      <template v-else-if="admin.page === 'settings'"
-        ><h1>系统设置</h1>
-        <p>设置管理中心的站点名称和外观。</p>
-        <form @submit.prevent="run(save)">
-          <label
-            >站点名称<input v-model="draft.site_name" maxlength="60" required
+      <button
+        v-if="admin.saved"
+        @click="run(logout)"
+        class="flex items-center gap-2 shrink-0"
+      >
+        <span class="max-w-32 truncate">{{ admin.name }}</span
+        ><LogOut :size="16" />退出</button
+      ><small v-else>v0.12.0</small>
+    </header>
+    <div
+      id="main-content"
+      :class="{ 'app-content': admin.saved }"
+      tabindex="-1"
+    >
+      <main v-if="!admin.saved" class="auth">
+        <section v-if="admin.page === 'loading'">
+          {{ busy ? "正在连接…" : error }}
+          <button v-if="!busy" @click="run(() => admin.load())">重试</button>
+        </section>
+        <form v-else @submit.prevent="run(auth)">
+          <div class="chapter">
+            COMICSHELF　/　{{ setup ? "PROLOGUE" : "WELCOME BACK" }}
+          </div>
+          <h1>{{ setup ? "创建首位管理员" : "登录 ComicShelf" }}</h1>
+          <p>
+            {{
+              setup
+                ? "使用部署时设置的初始化密钥完成首次配置。"
+                : "欢迎回来，喜欢的故事都在书架等你。"
+            }}
+          </p>
+          <label v-if="setup"
+            >初始化密钥<input
+              type="password"
+              v-model="key"
+              required
+              autocomplete="off"
           /></label>
-          <fieldset>
-            <legend>显示主题</legend>
-            <div class="grid grid-cols-3 gap-3">
-              <button
-                v-for="[id, title, icon] in themes"
-                type="button"
-                :aria-pressed="draft.theme === id"
-                :class="{ selected: draft.theme === id }"
-                @click="draft.theme = id"
-              >
-                <component :is="icon" />{{ title }}
-              </button>
-            </div>
-          </fieldset>
-          <div class="flex items-center justify-between gap-4">
-            <div>
-              显示系统状态
-              <p>在设置页下方显示版本和源文件保护状态。</p>
-            </div>
-            <SwitchRoot
-              class="switch"
-              aria-label="显示系统状态"
-              v-model="draft.show_status"
-              ><SwitchThumb class="thumb"
-            /></SwitchRoot>
-          </div>
-          <fieldset class="mt-6">
-            <legend>图片与缓存</legend>
-            <p>按需生成 WebP，保留原图比例。缓存容量设为 0 可停用该层缓存。</p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 my-4">
-              <label
-                v-for="[field, title, min, max] in imageFields"
-                :key="field"
-              >
-                {{ title }} <small>{{ min }}–{{ max }}</small>
-                <input
-                  type="number"
-                  v-model.number="draft[field]"
-                  :min="min"
-                  :max="max"
-                  required
-                />
-              </label>
-            </div>
-            <div class="flex items-center justify-between gap-4">
-              <div>
-                自动清理磁盘缓存
-                <p>空间不足时淘汰旧缓存。关闭后，缓存满时暂停写入。</p>
-              </div>
-              <SwitchRoot
-                class="switch"
-                aria-label="自动清理磁盘缓存"
-                v-model="draft.auto_clean"
-                ><SwitchThumb class="thumb"
-              /></SwitchRoot>
-            </div>
-          </fieldset>
-          <div class="flex flex-wrap gap-4 items-center justify-end mt-8">
-            <small role="status">{{ notice }}</small
-            ><button
-              type="button"
-              :disabled="busy"
-              @click="run(() => admin.load())"
-            >
-              重新加载</button
-            ><button class="primary" :disabled="busy">保存设置</button>
-          </div>
-        </form>
-        <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.11.0 · 配置版本
-          {{ admin.saved.revision }}
-        </p></template
-      >
-      <template v-else
-        ><h1>变更记录</h1>
-        <p>最近 30 次配置保存记录</p>
-        <section>
-          <article
-            v-for="e in entries"
-            :key="e.revision"
-            class="py-3 break-all"
+          <label
+            >账号<input
+              v-model="username"
+              autocomplete="username"
+              required
+              maxlength="48"
+          /></label>
+          <label
+            >密码<input
+              type="password"
+              v-model="password"
+              :autocomplete="setup ? 'new-password' : 'current-password'"
+              required
+              minlength="6"
+          /></label>
+          <p v-if="setup">至少 6 个字符，最多 72 字节。</p>
+          <p role="alert">{{ error }}</p>
+          <button class="primary w-full" :disabled="busy">
+            {{ busy ? "处理中…" : setup ? "创建并进入管理中心" : "登录" }}
+          </button>
+          <button
+            v-if="!setup && admin.oidcEnabled"
+            type="button"
+            class="w-full"
+            @click="ssoLogin"
           >
-            #{{ e.revision }}　{{ e.site_name }}
-            <p>
-              {{ e.username }} ·
-              {{
-                new Date(e.changed_at).toLocaleString("zh-CN", {
-                  timeZone: "Asia/Shanghai",
-                })
-              }}（北京时间）
-            </p>
-          </article>
-        </section></template
+            使用单点登录
+          </button>
+          <p v-if="!setup"><a href="/?local=1">本地账号登录入口</a></p>
+        </form>
+      </main>
+      <Account v-else-if="admin.page === 'account'" />
+      <Personal v-else-if="admin.page === 'personal'" />
+      <Shelf v-else-if="admin.page === 'shelf'" />
+      <main
+        v-else-if="draft && admin.canManage"
+        class="panel"
+        :class="{
+          'operations-panel': ['management', 'integrations', 'pt'].includes(
+            admin.page,
+          ),
+        }"
       >
-      <p role="alert">{{ error }}</p>
+        <div class="min-w-0">
+          <Management
+            v-if="
+              [
+                'management',
+                'tasks',
+                'schedules',
+                'cache',
+                'operations',
+              ].includes(admin.page)
+            "
+            :initial-tab="admin.page === 'management' ? 'overview' : admin.page"
+            @navigate="navigatePage"
+            @open-library="
+              (id) => {
+                selectedLibrary = id;
+                admin.page = 'libraries';
+              }
+            "
+          />
+          <Users v-else-if="admin.page === 'users' && admin.isAdmin" />
+          <Integrations
+            v-else-if="admin.page === 'integrations' && admin.isAdmin"
+          />
+          <PT v-else-if="admin.page === 'pt' && admin.isAdmin" />
+          <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
+          <SecurityEvents
+            v-else-if="admin.page === 'security' && admin.isAdmin"
+          />
+          <Libraries
+            v-else-if="admin.page === 'libraries'"
+            :initial-root="selectedLibrary"
+          />
+          <template v-else-if="admin.page === 'settings'"
+            ><h1>系统设置</h1>
+            <p>设置管理中心的站点名称和外观。</p>
+            <form @submit.prevent="run(save)">
+              <label
+                >站点名称<input
+                  v-model="draft.site_name"
+                  maxlength="60"
+                  required
+              /></label>
+              <fieldset>
+                <legend>显示主题</legend>
+                <div class="grid grid-cols-3 gap-3">
+                  <button
+                    v-for="[id, title, icon] in themes"
+                    type="button"
+                    :aria-pressed="draft.theme === id"
+                    :class="{ selected: draft.theme === id }"
+                    @click="draft.theme = id"
+                  >
+                    <component :is="icon" />{{ title }}
+                  </button>
+                </div>
+              </fieldset>
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  显示系统状态
+                  <p>在设置页下方显示版本和源文件保护状态。</p>
+                </div>
+                <SwitchRoot
+                  class="switch"
+                  aria-label="显示系统状态"
+                  v-model="draft.show_status"
+                  ><SwitchThumb class="thumb"
+                /></SwitchRoot>
+              </div>
+              <fieldset class="mt-6">
+                <legend>图片与缓存</legend>
+                <p>
+                  按需生成 WebP，保留原图比例。缓存容量设为 0 可停用该层缓存。
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 my-4">
+                  <label
+                    v-for="[field, title, min, max] in imageFields"
+                    :key="field"
+                  >
+                    {{ title }} <small>{{ min }}–{{ max }}</small>
+                    <input
+                      type="number"
+                      v-model.number="draft[field]"
+                      :min="min"
+                      :max="max"
+                      required
+                    />
+                  </label>
+                </div>
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    自动清理磁盘缓存
+                    <p>空间不足时淘汰旧缓存。关闭后，缓存满时暂停写入。</p>
+                  </div>
+                  <SwitchRoot
+                    class="switch"
+                    aria-label="自动清理磁盘缓存"
+                    v-model="draft.auto_clean"
+                    ><SwitchThumb class="thumb"
+                  /></SwitchRoot>
+                </div>
+              </fieldset>
+              <div class="flex flex-wrap gap-4 items-center justify-end mt-8">
+                <small role="status">{{ notice }}</small
+                ><button
+                  type="button"
+                  :disabled="busy"
+                  @click="run(() => admin.load())"
+                >
+                  重新加载</button
+                ><button class="primary" :disabled="busy">保存设置</button>
+              </div>
+            </form>
+            <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
+              <ShieldCheck :size="17" />源文件只读 · v0.12.0 · 配置版本
+              {{ admin.saved.revision }}
+            </p></template
+          >
+          <template v-else
+            ><h1>变更记录</h1>
+            <p>最近 30 次配置保存记录</p>
+            <section>
+              <article
+                v-for="e in entries"
+                :key="e.revision"
+                class="py-3 break-all"
+              >
+                #{{ e.revision }}　{{ e.site_name }}
+                <p>
+                  {{ e.username }} ·
+                  {{
+                    new Date(e.changed_at).toLocaleString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                    })
+                  }}（北京时间）
+                </p>
+              </article>
+            </section></template
+          >
+          <p role="alert">{{ error }}</p>
+        </div>
+      </main>
     </div>
-  </main>
+  </div>
 </template>
 <style scoped>
 @media (max-width: 850px) {

@@ -57,6 +57,11 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 		return w
 	}
 	newSession(reader)
+	testAvatar(t, call)
+	newSession(librarian)
+	call("GET", "/account/avatar", "", 404)
+	newSession(reader)
+	call("GET", "/account/avatar", "", 200)
 	call("GET", "/me", "", 200)
 	call("GET", "/appearance", "", 200)
 	var libs []map[string]any

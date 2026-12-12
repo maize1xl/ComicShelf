@@ -86,7 +86,7 @@ func testOpenAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, st
 	}
 	call(token, "GET", "/shelf/"+hiddenSeries, "", 404)
 	call(token, "GET", "/sources/"+hiddenSource+"/pages/1", "", 404)
-	for _, path := range []string{"/settings", "/directories", "/users", "/sso", "/integrations", "/account/tokens"} {
+	for _, path := range []string{"/settings", "/directories", "/users", "/sso", "/integrations", "/account/tokens", "/account/avatar"} {
 		call(token, "GET", path, "", 403)
 	}
 	call(token, "PUT", "/personal/favorites/"+series, `{"favorite":true}`, 403)

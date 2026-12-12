@@ -86,6 +86,62 @@ async function unlink(id: string) {
   await load();
   notice.value = "绑定已解除，相关单点登录会话已注销";
 }
+const avatarPreview = ref(""),
+  avatarImage = ref(""),
+  avatarLoading = ref(false),
+  avatarGeneration = ref(0);
+async function chooseAvatar(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const generation = ++avatarGeneration.value;
+  avatarPreview.value = avatarImage.value = "";
+  error.value = notice.value = "";
+  if (
+    file.size > 2 * 1024 * 1024 ||
+    !["image/jpeg", "image/png", "image/webp"].includes(file.type)
+  ) {
+    error.value = "请选择2MiB以内的JPEG、PNG或WebP图片";
+    return;
+  }
+  avatarLoading.value = true;
+  try {
+    const url = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("图片读取失败"));
+      reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (
+      image.width > 4096 ||
+      image.height > 4096 ||
+      image.width * image.height > 4000000
+    )
+      throw new Error("头像不能超过4096像素或400万总像素");
+    if (generation !== avatarGeneration.value) return;
+    avatarPreview.value = url;
+    avatarImage.value = url.slice(url.indexOf(",") + 1);
+  } catch (e) {
+    if (generation === avatarGeneration.value)
+      error.value = e instanceof Error ? e.message : "无法预览该图片";
+  } finally {
+    if (generation === avatarGeneration.value) avatarLoading.value = false;
+  }
+}
+async function saveAvatar(remove = false) {
+  const result = await request<{ avatar_version: string }>(
+    "account/avatar",
+    "PUT",
+    remove ? { remove: true } : { image: avatarImage.value },
+  );
+  admin.avatarVersion = result.avatar_version;
+  avatarPreview.value = avatarImage.value = "";
+  notice.value = remove ? "已恢复默认头像" : "头像已保存";
+}
 const time = (s: string) =>
   new Date(s).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
 onMounted(() => run(load));
@@ -105,6 +161,61 @@ onMounted(() => run(load));
       </p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <template v-if="data">
+        <section class="avatar-editor">
+          <div class="avatar-preview">
+            <img
+              v-if="avatarPreview || admin.avatarVersion"
+              :src="
+                avatarPreview ||
+                '/api/v1/account/avatar?v=' + admin.avatarVersion
+              "
+              alt="头像预览"
+            /><span v-else>{{
+              (admin.displayName || admin.name).slice(0, 1).toUpperCase()
+            }}</span>
+          </div>
+          <div class="avatar-controls">
+            <h2>个人头像</h2>
+            <p>JPEG、PNG或WebP，最大2MiB。将以图片中心裁成正方形。</p>
+            <label class="avatar-file"
+              >{{ admin.avatarVersion ? "选择新头像" : "上传头像"
+              }}<input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                aria-label="选择头像图片"
+                :disabled="busy || avatarLoading"
+                @change="chooseAvatar"
+            /></label>
+            <div class="avatar-actions">
+              <button
+                v-if="avatarPreview"
+                class="primary"
+                :disabled="busy || avatarLoading"
+                @click="run(() => saveAvatar())"
+              >
+                保存头像</button
+              ><button
+                v-if="avatarPreview"
+                :disabled="busy"
+                @click="
+                  avatarPreview = '';
+                  avatarImage = '';
+                "
+              >
+                取消选择</button
+              ><button
+                v-if="admin.avatarVersion"
+                :disabled="busy || avatarLoading"
+                @click="run(() => saveAvatar(true))"
+              >
+                恢复默认头像
+              </button>
+            </div>
+            <small v-if="avatarPreview"
+              >这是待保存预览，点击保存头像后生效。</small
+            ><small v-if="avatarLoading">正在读取图片…</small>
+          </div>
+        </section>
         <form @submit.prevent="run(profile)">
           <h2>个人资料</h2>
           <label
@@ -200,6 +311,71 @@ onMounted(() => run(load));
   </main>
 </template>
 <style scoped>
+.avatar-editor {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+}
+.avatar-preview {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 32px;
+}
+.avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar-controls {
+  min-width: 0;
+}
+.avatar-file {
+  display: inline-block;
+  position: relative;
+  margin: 12px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.avatar-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.avatar-file:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.avatar-actions button {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+}
+@media (max-width: 600px) {
+  .avatar-editor {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+}
+
 .account-shell {
   display: grid;
 }

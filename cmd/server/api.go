@@ -70,7 +70,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	v := r.Group("/api/v1", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		limit := int64(8192)
-		if c.Request.Method == "PUT" && strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") {
+		if c.Request.Method == "PUT" && (strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") || c.FullPath() == "/api/v1/account/avatar") {
 			limit = 3 << 20
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
@@ -98,6 +98,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	a.oidcPublic(v)
 	admin := v.Group("", a.authenticate, a.authorize, a.externalAudit)
 	a.accounts(admin)
+	a.avatars(admin)
 	a.integrations(admin)
 	a.pt(admin)
 	a.cacheManagement(admin)
@@ -106,7 +107,11 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)
-		c.JSON(200, gin.H{"id": u.ID, "username": u.Username, "role": c.GetString("role"), "display_name": c.GetString("display_name")})
+		var avatarVersion string
+		if failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT coalesce((SELECT revision FROM user_avatars WHERE user_id=$1),'')`, u.ID).Scan(&avatarVersion)) {
+			return
+		}
+		c.JSON(200, gin.H{"id": u.ID, "username": u.Username, "role": c.GetString("role"), "display_name": c.GetString("display_name"), "avatar_version": avatarVersion})
 	})
 	admin.GET("/appearance", func(c *gin.Context) {
 		s, e := a.q.Settings(c.Request.Context())
