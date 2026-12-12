@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch, nextTick } from "vue";
 import { request, useAdmin, ApiError } from "./store";
 type List = { id: string; name: string; revision: number; items: string[] };
 type Preferences = {
@@ -32,6 +32,7 @@ type Item = {
   readable?: boolean;
   note?: string;
   day?: string;
+  last_read_at?: string;
   series_books?: number;
   series_completed?: number;
 };
@@ -59,6 +60,50 @@ const tabs = [
   ["history", "阅读历史"],
   ["preferences", "阅读偏好"],
 ] as const;
+const selectedRecords = ref<string[]>([]);
+const deletePending = ref<Item[]>([]);
+const deletable = computed(() =>
+  ["reading", "completed", "history"].includes(tab.value),
+);
+const recordKey = (item: Item) => `${item.book_id}/${item.day || ""}`;
+watch([tab, page, items], () => {
+  selectedRecords.value = [];
+  deletePending.value = [];
+});
+function selectPage(event: Event) {
+  selectedRecords.value = (event.target as HTMLInputElement).checked
+    ? items.value.map(recordKey)
+    : [];
+}
+const deleteConfirmation = ref<HTMLElement>();
+async function confirmDelete(records: Item[]) {
+  deletePending.value = records;
+  await nextTick();
+  deleteConfirmation.value?.focus();
+  deleteConfirmation.value?.scrollIntoView({
+    block: "nearest",
+    behavior: "smooth",
+  });
+}
+async function deleteRecords() {
+  const result = await request<{ deleted: number }>(
+    "personal/records/delete",
+    "POST",
+    {
+      kind: tab.value,
+      items: deletePending.value.map((i) => ({
+        book_id: i.book_id,
+        revision: i.revision,
+        day: i.day,
+        last_read_at: i.last_read_at,
+      })),
+    },
+  );
+  deletePending.value = [];
+  selectedRecords.value = [];
+  await refresh();
+  notice.value = `已删除 ${result.deleted} 条${tab.value === "history" ? "阅读历史" : "阅读进度"}，漫画文件未改变`;
+}
 const activeList = computed(() =>
   overview.value?.lists.find((l) => l.id === listID.value),
 );
@@ -358,6 +403,69 @@ onMounted(() => run(refresh));
             {{ tabs.find((t) => t[0] === tab)?.[1] }}
             <small>{{ total }}项</small>
           </h2>
+          <div v-if="deletable && items.length" class="record-toolbar">
+            <label
+              ><input
+                type="checkbox"
+                :checked="selectedRecords.length === items.length"
+                :indeterminate="
+                  selectedRecords.length > 0 &&
+                  selectedRecords.length < items.length
+                "
+                :disabled="busy"
+                @change="selectPage"
+              />全选本页</label
+            >
+            <span>已选 {{ selectedRecords.length }} 条</span>
+            <button
+              class="record-delete"
+              :disabled="busy || !selectedRecords.length"
+              @click="
+                confirmDelete(
+                  items.filter((i) => selectedRecords.includes(recordKey(i))),
+                )
+              "
+            >
+              删除所选
+            </button>
+          </div>
+          <section
+            v-if="deletePending.length"
+            ref="deleteConfirmation"
+            tabindex="-1"
+            class="record-confirm"
+            aria-label="确认删除阅读记录"
+          >
+            <strong
+              >确认删除这 {{ deletePending.length }} 条{{
+                tab === "history" ? "阅读历史" : "阅读进度"
+              }}？</strong
+            >
+            <p>
+              {{
+                tab === "history"
+                  ? "只删除所选卷册在对应日期的历史，不影响当前阅读进度。"
+                  : "将清除所选卷册的阅读位置和已读状态，卷册回到未读；历史、收藏和书签仍保留。"
+              }}漫画文件不会删除。此操作无法撤销。
+            </p>
+            <ul>
+              <li v-for="i in deletePending" :key="recordKey(i)">
+                {{ i.title }} · {{ i.kind }} {{ i.number
+                }}{{ i.day ? " · " + i.day : "" }}
+              </li>
+            </ul>
+            <div class="record-confirm-actions">
+              <button
+                class="record-delete"
+                :disabled="busy"
+                @click="run(deleteRecords)"
+              >
+                确认删除 {{ deletePending.length }} 条</button
+              ><button :disabled="busy" @click="deletePending = []">
+                取消
+              </button>
+            </div>
+          </section>
           <p v-if="busy" role="status">正在加载…</p>
           <div v-else-if="!items.length" class="personal-empty">
             <strong>{{
@@ -380,6 +488,30 @@ onMounted(() => run(refresh));
               "
               class="personal-card"
             >
+              <div v-if="deletable" class="record-card-controls">
+                <label
+                  ><input
+                    type="checkbox"
+                    v-model="selectedRecords"
+                    :value="recordKey(i)"
+                    :disabled="busy"
+                    :aria-label="
+                      '选择 ' +
+                      i.title +
+                      ' ' +
+                      (i.number || '') +
+                      ' ' +
+                      (i.day || '')
+                    "
+                  />选择记录</label
+                ><button
+                  class="record-delete"
+                  :disabled="busy"
+                  @click="confirmDelete([i])"
+                >
+                  删除
+                </button>
+              </div>
               <button class="personal-title" @click="openWork(i.series_id)">
                 {{ i.title }}</button
               ><small v-if="i.original_title !== i.title">{{
@@ -729,10 +861,129 @@ onMounted(() => run(refresh));
   border-radius: 18px;
 }
 .personal-preferences {
-  max-width: 580px;
+  width: 100%;
+  max-width: 720px;
+  padding: 24px;
 }
-.personal-preferences label {
+.personal-preferences > label {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
   margin: 20px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.personal-preferences select {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.personal-preferences input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.personal-preferences > button.primary {
+  display: inline-flex;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 22px;
+}
+.record-toolbar,
+.record-card-controls,
+.record-confirm-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.record-toolbar {
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 10px;
+  margin: 16px 0;
+}
+.record-toolbar > button,
+.record-card-controls > button {
+  margin-left: auto;
+}
+.record-card-controls {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+}
+.record-toolbar label,
+.record-card-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-height: 44px;
+  font-size: 13px;
+}
+.record-toolbar input[type="checkbox"],
+.record-card-controls input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.personal-main button.record-delete {
+  color: light-dark(#b42332, #ffabb2);
+  background: light-dark(#fff5f5, #3a2028);
+  border: 1px solid light-dark(#efc4ca, #70404d);
+  min-height: 44px;
+  padding: 9px 16px;
+}
+.record-confirm {
+  padding: 20px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 12px;
+  margin: 16px 0;
+}
+.record-confirm ul {
+  max-height: 180px;
+  overflow-y: auto;
+  padding-left: 20px;
+  margin: 12px 0;
+}
+.record-confirm-actions button {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+}
+@media (max-width: 600px) {
+  .personal-preferences {
+    padding: 16px;
+  }
+  .personal-preferences > label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 18px 0;
+  }
+  .personal-preferences select {
+    font-size: 16px;
+    min-height: 46px;
+  }
+  .personal-preferences > button.primary {
+    width: 100%;
+    min-height: 46px;
+  }
+  .record-toolbar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .record-confirm {
+    padding: 16px;
+  }
+  .record-confirm-actions button {
+    flex: 1;
+  }
 }
 .activity-days {
   display: flex;

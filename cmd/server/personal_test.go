@@ -156,5 +156,32 @@ func testPersonal(t *testing.T, pool *pgxpool.Pool, check func(string, string, s
 	if n != 0 {
 		t.Fatal("list items not removed")
 	}
+	deletePayload := func(kind string, records []any) string {
+		selected := []map[string]any{}
+		for _, record := range records {
+			x := record.(map[string]any)
+			selected = append(selected, map[string]any{"book_id": x["book_id"], "revision": x["revision"], "day": x["day"], "last_read_at": x["last_read_at"]})
+		}
+		return jsonBody(map[string]any{"kind": kind, "items": selected})
+	}
+	check("POST", base+"/records/delete", `{"kind":"reading","items":[]}`, 400)
+	for _, kind := range []string{"completed", "reading", "history"} {
+		records := object(check("GET", base+"/items?kind="+kind, "", 200))["items"].([]any)
+		if len(records) == 0 {
+			t.Fatalf("missing deletion fixture: %s", kind)
+		}
+		payload := deletePayload(kind, records)
+		second("POST", base+"/records/delete", payload, 409)
+		// A valid record followed by an invalid one must roll back the first deletion.
+		invalid := map[string]any{"book_id": "00000000-0000-0000-0000-000000000000", "revision": float64(1), "day": "2000-01-01", "last_read_at": "2000-01-01T00:00:00Z"}
+		check("POST", base+"/records/delete", deletePayload(kind, []any{records[0], invalid}), 409)
+		check("POST", base+"/records/delete", deletePayload(kind, []any{records[0], records[0]}), 400)
+		check("POST", base+"/records/delete", payload, 200)
+		check("POST", base+"/records/delete", payload, 409)
+		if object(check("GET", base+"/items?kind="+kind, "", 200))["total"] != float64(0) {
+			t.Fatalf("records remain: %s", kind)
+		}
+	}
+	t.Log("PASS personal deletion: progress/history, cross-user isolation, atomic rollback, duplicate and stale rejection")
 	t.Log("PASS personal: preferences CAS, favorite idempotence, list order/CAS, bookmark/EPUB restore, state CAS, daily history, filters and cross-user isolation")
 }

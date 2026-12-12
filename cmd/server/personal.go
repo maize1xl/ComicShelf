@@ -27,6 +27,7 @@ func defaultPreferences() preferences {
 func (a api) personal(g *gin.RouterGroup) {
 	g.GET("/personal", a.personalOverview)
 	g.GET("/personal/items", a.personalItems)
+	g.POST("/personal/records/delete", a.deletePersonalRecords)
 	g.PUT("/personal/preferences", a.savePreferences)
 	g.PUT("/personal/favorites/:id", a.favorite)
 	g.PUT("/personal/books/:id/state", a.bookState)
@@ -175,6 +176,76 @@ func (a api) personalItems(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"items": items, "total": total})
 }
+func (a api) deletePersonalRecords(c *gin.Context) {
+	var v struct {
+		Kind  string `json:"kind"`
+		Items []struct {
+			BookID     string `json:"book_id"`
+			Revision   int64  `json:"revision"`
+			Day        string `json:"day"`
+			LastReadAt string `json:"last_read_at"`
+		} `json:"items"`
+	}
+	if c.ShouldBindJSON(&v) != nil || !slices.Contains([]string{"reading", "completed", "history"}, v.Kind) || len(v.Items) < 1 || len(v.Items) > 24 {
+		fail(c, 400, "请选择1至24条阅读记录")
+		return
+	}
+	seen := map[string]bool{}
+	for _, item := range v.Items {
+		key := item.BookID
+		if !validUUID(item.BookID) {
+			fail(c, 400, "无效卷册")
+			return
+		}
+		if v.Kind == "history" {
+			if _, err := time.Parse("2006-01-02", item.Day); err != nil {
+				fail(c, 400, "无效日期")
+				return
+			}
+			if _, err := time.Parse(time.RFC3339Nano, item.LastReadAt); err != nil {
+				fail(c, 400, "无效历史版本")
+				return
+			}
+			key += "/" + item.Day
+		} else if item.Revision < 1 {
+			fail(c, 400, "无效进度版本")
+			return
+		}
+		if seen[key] {
+			fail(c, 400, "请勿重复选择记录")
+			return
+		}
+		seen[key] = true
+	}
+	ctx := c.Request.Context()
+	user := c.MustGet("admin").(db.AdminRow).ID
+	tx, err := a.pool.Begin(ctx)
+	if failed(c, err) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	for _, item := range v.Items {
+		query := `DELETE FROM reading_progress p USING shelf_books b,shelf_editions e,shelf_series t WHERE p.book_id=b.id AND b.edition_id=e.id AND e.series_id=t.id AND p.user_id=$1 AND p.book_id=$2::uuid AND p.revision=$3 AND p.state=$4 AND ` + scopeSQL(c, "t.root_id")
+		args := []any{user, item.BookID, item.Revision, v.Kind}
+		if v.Kind == "history" {
+			query = `DELETE FROM reading_daily p USING shelf_books b,shelf_editions e,shelf_series t WHERE p.book_id=b.id AND b.edition_id=e.id AND e.series_id=t.id AND p.user_id=$1 AND p.book_id=$2::uuid AND p.day=$3::date AND p.last_read_at=$4::timestamptz AND ` + scopeSQL(c, "t.root_id")
+			args = []any{user, item.BookID, item.Day, item.LastReadAt}
+		}
+		result, err := tx.Exec(ctx, query, args...)
+		if failed(c, err) {
+			return
+		}
+		if result.RowsAffected() != 1 {
+			fail(c, 409, "记录已更新、已删除或无权访问，请刷新后重新选择；本批次未删除任何记录")
+			return
+		}
+	}
+	if failed(c, tx.Commit(ctx)) {
+		return
+	}
+	c.JSON(200, gin.H{"deleted": len(v.Items)})
+}
+
 func (a api) savePreferences(c *gin.Context) {
 	var p preferences
 	if c.ShouldBindJSON(&p) != nil || p.Revision < 0 || p.Zoom < 50 || p.Zoom > 200 || !slices.Contains([]string{"single", "double", "continuous"}, p.Mode) || !slices.Contains([]string{"rtl", "ltr"}, p.Direction) || !slices.Contains([]string{"width", "contain", "original"}, p.Fit) {
