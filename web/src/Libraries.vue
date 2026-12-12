@@ -1,0 +1,280 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref } from "vue";
+import {
+  FolderPlus,
+  RefreshCw,
+  FolderOpen,
+  ShieldCheck,
+} from "lucide-vue-next";
+import { request, ApiError, useAdmin } from "./store";
+import SourceCover from "./SourceCover.vue";
+import Catalog from "./Catalog.vue";
+import DirectoryPicker from "./DirectoryPicker.vue";
+type Library = {
+  id: string;
+  name: string;
+  path: string;
+  total: number;
+  issues: number;
+  missing: number;
+  pages: number;
+  status: string;
+  scanned_at: string | null;
+  scan_ms: number;
+  reused: number;
+  scan_note: string;
+};
+type Source = {
+  id: string;
+  path: string;
+  format: string;
+  pages: number;
+  parts: number;
+  issue: string;
+  missing: boolean;
+};
+const labels: Record<string, string> = {
+  new: "等待首次扫描",
+  running: "扫描中…",
+  cancelled: "已取消，保留上次索引",
+  ready: "扫描完成",
+  offline: "目录不可用，已保留原索引",
+  empty: "未发现来源，已保留原索引",
+  failed: "扫描中断，已保留原索引，请重试",
+};
+const admin = useAdmin(),
+  roots = ref<Library[]>([]),
+  sources = ref<Source[]>([]),
+  active = ref(""),
+  name = ref(""),
+  path = ref(""),
+  error = ref(""),
+  busy = ref(false),
+  adding = ref(false),
+  filter = ref(""),
+  loaded = ref(false);
+const mode = ref<"series" | "covers" | "list">("series");
+const serial = ref(0);
+const running = computed(() => roots.value.some((x) => x.status === "running"));
+const visible = computed(() =>
+  sources.value.filter((s) =>
+    s.path.toLowerCase().includes(filter.value.toLowerCase()),
+  ),
+);
+let timer: number | undefined,
+  alive = true;
+onUnmounted(() => {
+  alive = false;
+  clearTimeout(timer);
+});
+async function act(fn: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  clearTimeout(timer);
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      admin.$reset();
+      admin.page = "login";
+    }
+    error.value = e instanceof ApiError ? e.message : "连接失败，请刷新重试";
+  } finally {
+    busy.value = false;
+    if (alive && running.value)
+      timer = window.setTimeout(() => act(load), 1800);
+  }
+}
+async function load() {
+  roots.value = (await request<Library[]>("libraries")) || [];
+  if (!loaded.value) adding.value = !roots.value.length;
+  loaded.value = true;
+  if (active.value && !running.value) await details(active.value);
+}
+async function create() {
+  await request("libraries", "POST", { name: name.value, path: path.value });
+  name.value = path.value = "";
+  adding.value = false;
+  await load();
+}
+async function scan(id: string) {
+  await request(`libraries/${id}/scan`, "POST", {});
+  active.value = id;
+  sources.value = [];
+  filter.value = "";
+  await load();
+}
+async function details(id: string) {
+  if (active.value !== id) filter.value = "";
+  serial.value++;
+  sources.value = (await request<Source[]>(`libraries/${id}/sources`)) || [];
+  active.value = id;
+}
+act(load);
+</script>
+<template>
+  <div class="flex justify-between items-center flex-wrap gap-3">
+    <h1>资源库</h1>
+    <div class="flex gap-4">
+      <button aria-label="刷新" :disabled="busy" @click="act(load)">
+        <RefreshCw :size="17" /></button
+      ><button
+        class="primary flex gap-2 items-center"
+        @click="adding = !adding"
+      >
+        <FolderPlus :size="18" />{{ adding ? "收起" : "添加目录" }}
+      </button>
+    </div>
+  </div>
+  <p class="flex items-center gap-2 mt-2">
+    <ShieldCheck :size="17" />仅索引文件，源目录保持只读。
+  </p>
+  <form v-if="adding" @submit.prevent="act(create)">
+    <label
+      >资源库名称<input
+        v-model.trim="name"
+        required
+        maxlength="60"
+        placeholder="例如 日本漫画"
+    /></label>
+    <p>使用已有名称即可为该库添加另一个目录。</p>
+    <DirectoryPicker v-model="path" />
+    <p>选择服务器可访问的文件夹，添加后可手动扫描。</p>
+    <button :disabled="busy || !path" class="primary mt-5">添加到资源库</button>
+  </form>
+  <p role="alert" v-if="error">{{ error }}</p>
+  <p v-if="!loaded && busy">正在读取资源库…</p>
+  <section v-for="r in roots" :key="r.id">
+    <div class="flex gap-3 items-center">
+      <FolderOpen /><strong class="break-all text-lg">{{ r.name }}</strong
+      ><small class="ml-auto">{{ labels[r.status] }}</small>
+    </div>
+    <p class="break-all mt-1">{{ r.path }}</p>
+    <p v-if="r.scan_note && r.status !== 'running'">{{ r.scan_note }}</p>
+    <p v-if="r.scan_ms && r.status === 'ready'">
+      本次耗时 {{ (r.scan_ms / 1000).toFixed(2) }} 秒 · 复用
+      {{ r.reused }} 个来源
+    </p>
+    <button
+      class="mt-3"
+      v-if="r.status === 'running'"
+      :disabled="busy"
+      @click="
+        act(async () => {
+          await request(`libraries/${r.id}/cancel`, 'POST', {});
+          await load();
+        })
+      "
+    >
+      取消扫描
+    </button>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-6">
+      <div
+        v-for="[label, value] in [
+          ['来源', r.total],
+          ['已知页数', r.pages],
+          ['待复核', r.issues],
+          ['缺失', r.missing],
+        ]"
+        :key="label"
+      >
+        <p>{{ label }}</p>
+        <strong class="text-2xl">{{ value }}</strong>
+      </div>
+    </div>
+    <div class="flex items-center flex-wrap gap-4">
+      <small class="mr-auto">{{
+        r.scanned_at
+          ? new Date(r.scanned_at).toLocaleString("zh-CN")
+          : "暂无成功扫描"
+      }}</small
+      ><button
+        :disabled="busy"
+        @click="active === r.id ? (active = '') : act(() => details(r.id))"
+      >
+        {{ active === r.id ? "收起明细" : "查看明细" }}</button
+      ><button
+        class="primary"
+        :disabled="running || busy"
+        @click="act(() => scan(r.id))"
+      >
+        {{ r.status === "running" ? "扫描中…" : "扫描目录" }}
+      </button>
+    </div>
+    <div v-if="active === r.id && r.status !== 'running'" class="mt-6">
+      <input
+        v-if="mode !== 'series'"
+        v-model="filter"
+        placeholder="按相对路径筛选"
+        aria-label="筛选来源"
+      />
+      <div class="flex items-center justify-between gap-2 my-4">
+        <small>{{
+          mode === "series" ? "按作品归类" : visible.length + " 个来源"
+        }}</small>
+        <div role="group" aria-label="展示方式" class="flex flex-wrap gap-1">
+          <button
+            class="rounded-lg px-3 py-1"
+            :class="{ selected: mode === 'series' }"
+            :aria-pressed="mode === 'series'"
+            @click="mode = 'series'"
+          >
+            作品
+          </button>
+          <button
+            class="rounded-lg px-3 py-1"
+            :aria-pressed="mode === 'covers'"
+            :class="{ selected: mode === 'covers' }"
+            @click="mode = 'covers'"
+          >
+            封面</button
+          ><button
+            class="rounded-lg px-3 py-1"
+            :aria-pressed="mode === 'list'"
+            :class="{ selected: mode === 'list' }"
+            @click="mode = 'list'"
+          >
+            列表
+          </button>
+        </div>
+      </div>
+      <Catalog
+        v-if="mode === 'series'"
+        :root="r.id"
+        :key="r.id + serial"
+        :revision="r.scanned_at"
+        @rescan="act(() => scan(r.id))"
+      />
+      <div
+        v-else
+        :class="mode === 'covers' ? 'cover-grid' : 'max-h-96 overflow-auto'"
+      >
+        <p v-if="!visible.length">暂无匹配来源</p>
+        <article v-for="s in visible" :key="s.id" class="py-3 break-all">
+          <SourceCover
+            v-if="mode === 'covers'"
+            :key="s.id + (r.scanned_at || '')"
+            :id="s.id"
+            :format="s.format"
+            :pages="s.format === 'EPUB' ? s.parts : s.pages"
+            :missing="s.missing"
+            :revision="r.scanned_at"
+          />
+          <strong
+            :title="s.path"
+            :class="{ 'mt-3 line-clamp-2': mode === 'covers' }"
+            >{{ s.path === "." ? "根目录图片" : s.path }}</strong
+          >
+          <p>
+            {{ s.format }} ·
+            {{
+              s.format === "EPUB" ? s.parts + " 个书脊条目" : s.pages + " 页"
+            }}
+            {{ s.missing ? " · 缺失" : "" }} {{ s.issue }}
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+</template>

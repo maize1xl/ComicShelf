@@ -1,0 +1,284 @@
+<script setup lang="ts">
+import { ref, watch, computed } from "vue";
+import Libraries from "./Libraries.vue";
+import { SwitchRoot, SwitchThumb } from "reka-ui";
+import {
+  LibraryBig,
+  LogOut,
+  Monitor,
+  Moon,
+  Sun,
+  ShieldCheck,
+  History,
+  SlidersHorizontal,
+} from "lucide-vue-next";
+import { useAdmin, request, ApiError, type Settings } from "./store";
+const admin = useAdmin(),
+  busy = ref(false),
+  error = ref(""),
+  notice = ref(""),
+  username = ref(""),
+  password = ref(""),
+  key = ref("");
+const draft = ref<Settings>(),
+  entries = ref<
+    {
+      revision: number;
+      username: string;
+      site_name: string;
+      changed_at: string;
+    }[]
+  >([]);
+const setup = computed(() => admin.page === "setup");
+const imageFields = [
+  ['cover_width', '封面宽度上限 (px)', 120, 960],
+  ['cover_quality', '封面质量 (%)', 40, 100],
+  ['page_width', '阅读图宽度上限 (px)', 640, 4096],
+  ['page_quality', '阅读图质量 (%)', 40, 100],
+  ['workers', '同时处理图片数', 1, 4],
+  ['memory_mb', '内存缓存 (MiB)', 0, 1024],
+  ['disk_gb', '磁盘缓存 (GiB)', 0, 100],
+] as const;
+const themes = [
+  ["system", "跟随系统", Monitor],
+  ["light", "浅色", Sun],
+  ["dark", "深色", Moon],
+] as const;
+watch(
+  () => admin.saved,
+  (s) => {
+    draft.value = s ? { ...s } : undefined;
+    document.title = (s?.site_name || "ComicShelf") + " · 管理中心";
+  },
+);
+watch(
+  () => draft.value?.theme,
+  (t) => (document.documentElement.dataset.theme = t || "system"),
+  { immediate: true },
+);
+async function run(action: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = notice.value = "";
+  try {
+    await action();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      admin.$reset();
+      admin.page = "login";
+      entries.value = [];
+    }
+    error.value =
+      e instanceof ApiError ? e.message : "连接失败，请检查服务后重试";
+  } finally {
+    busy.value = false;
+  }
+}
+async function auth() {
+  await request(admin.page, "POST", {
+    username: username.value,
+    password: password.value,
+    key: key.value,
+  });
+  key.value = password.value = "";
+  await admin.load();
+}
+async function save() {
+  admin.saved = await request<Settings>("settings", "PUT", draft.value);
+  notice.value = "已保存到数据库";
+}
+async function history() {
+  entries.value = await request("history");
+  admin.page = "history";
+}
+async function logout() {
+  await request("logout", "POST");
+  admin.$reset();
+  admin.page = "login";
+  entries.value = [];
+}
+run(() => admin.load());
+</script>
+<template>
+  <header class="flex items-center justify-between">
+    <div class="flex items-center gap-3 min-w-0">
+      <span class="logo"><LibraryBig /></span
+      ><strong class="truncate">{{
+        admin.saved?.site_name || "ComicShelf"
+      }}</strong>
+    </div>
+    <button
+      v-if="admin.saved"
+      @click="run(logout)"
+      class="flex items-center gap-2 shrink-0"
+    >
+      <span class="max-w-32 truncate">{{ admin.name }}</span
+      ><LogOut :size="16" />退出</button
+    ><small v-else>v0.2.0</small>
+  </header>
+  <main v-if="!admin.saved" class="auth">
+    <section v-if="admin.page === 'loading'">
+      {{ busy ? "正在连接…" : error }}
+      <button v-if="!busy" @click="run(() => admin.load())">重试</button>
+    </section>
+    <form v-else @submit.prevent="run(auth)">
+      <div class="chapter">
+        COMICSHELF　/　{{ setup ? "PROLOGUE" : "WELCOME BACK" }}
+      </div>
+      <h1>{{ setup ? "创建首位管理员" : "管理员登录" }}</h1>
+      <p>
+        {{
+          setup
+            ? "使用部署时设置的初始化密钥完成首次配置。"
+            : "欢迎回来，登录后管理你的漫画资源库。"
+        }}
+      </p>
+      <label v-if="setup"
+        >初始化密钥<input
+          type="password"
+          v-model="key"
+          required
+          autocomplete="off"
+      /></label>
+      <label
+        >管理员账号<input
+          v-model="username"
+          autocomplete="username"
+          required
+          maxlength="48"
+      /></label>
+      <label
+        >密码<input
+          type="password"
+          v-model="password"
+          :autocomplete="setup ? 'new-password' : 'current-password'"
+          required
+          minlength="6"
+      /></label>
+      <p v-if="setup">至少 6 个字符，最多 72 字节。</p>
+      <p role="alert">{{ error }}</p>
+      <button class="primary w-full" :disabled="busy">
+        {{ busy ? "处理中…" : setup ? "创建并进入管理中心" : "登录" }}
+      </button>
+    </form>
+  </main>
+  <main v-else-if="draft" class="panel">
+    <aside>
+      <small class="chapter">管理中心</small>
+      <nav class="flex flex-wrap md:flex-col gap-2">
+        <button
+          :class="{ selected: admin.page === 'libraries' }"
+          @click="
+            admin.page = 'libraries';
+            error = '';
+            notice = '';
+          "
+        >
+          <LibraryBig />资源库
+        </button>
+        <button
+          :class="{ selected: admin.page === 'settings' }"
+          @click="
+            admin.page = 'settings';
+            notice = '';
+          "
+        >
+          <SlidersHorizontal />系统设置</button
+        ><button
+          :class="{ selected: admin.page === 'history' }"
+          @click="run(history)"
+        >
+          <History />变更记录
+        </button>
+      </nav>
+    </aside>
+    <div class="min-w-0">
+      <Libraries v-if="admin.page === 'libraries'" />
+      <template v-else-if="admin.page === 'settings'"
+        ><h1>系统设置</h1>
+        <p>设置管理中心的站点名称和外观。</p>
+        <form @submit.prevent="run(save)">
+          <label
+            >站点名称<input v-model="draft.site_name" maxlength="60" required
+          /></label>
+          <fieldset>
+            <legend>显示主题</legend>
+            <div class="grid grid-cols-3 gap-3">
+              <button
+                v-for="[id, title, icon] in themes"
+                type="button"
+                :aria-pressed="draft.theme === id"
+                :class="{ selected: draft.theme === id }"
+                @click="draft.theme = id"
+              >
+                <component :is="icon" />{{ title }}
+              </button>
+            </div>
+          </fieldset>
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              显示系统状态
+              <p>在设置页下方显示版本和源文件保护状态。</p>
+            </div>
+            <SwitchRoot
+              class="switch"
+              aria-label="显示系统状态"
+              v-model="draft.show_status"
+              ><SwitchThumb class="thumb"
+            /></SwitchRoot>
+          </div>
+          <fieldset class="mt-6">
+            <legend>图片与缓存</legend>
+            <p>按需生成 WebP，保留原图比例。缓存容量设为 0 可停用该层缓存。</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 my-4">
+              <label v-for="[field, title, min, max] in imageFields" :key="field">
+                {{ title }} <small>{{ min }}–{{ max }}</small>
+                <input type="number" v-model.number="draft[field]" :min="min" :max="max" required />
+              </label>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <div>自动清理磁盘缓存<p>空间不足时淘汰旧缓存。关闭后，缓存满时暂停写入。</p></div>
+              <SwitchRoot class="switch" aria-label="自动清理磁盘缓存" v-model="draft.auto_clean"><SwitchThumb class="thumb" /></SwitchRoot>
+            </div>
+          </fieldset>
+          <div class="flex flex-wrap gap-4 items-center justify-end mt-8">
+            <small role="status">{{ notice }}</small
+            ><button
+              type="button"
+              :disabled="busy"
+              @click="run(() => admin.load())"
+            >
+              重新加载</button
+            ><button class="primary" :disabled="busy">保存设置</button>
+          </div>
+        </form>
+        <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
+          <ShieldCheck :size="17" />源文件只读 · v0.2.0 · 配置版本
+          {{ admin.saved.revision }}
+        </p></template
+      >
+      <template v-else
+        ><h1>变更记录</h1>
+        <p>最近 30 次配置保存记录</p>
+        <section>
+          <article
+            v-for="e in entries"
+            :key="e.revision"
+            class="py-3 break-all"
+          >
+            #{{ e.revision }}　{{ e.site_name }}
+            <p>
+              {{ e.username }} ·
+              {{
+                new Date(e.changed_at).toLocaleString("zh-CN", {
+                  timeZone: "Asia/Shanghai",
+                })
+              }}（北京时间）
+            </p>
+          </article>
+        </section></template
+      >
+      <p role="alert">{{ error }}</p>
+    </div>
+  </main>
+</template>

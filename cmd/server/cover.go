@@ -1,0 +1,65 @@
+package main
+
+import (
+	"comicshelf/internal/scanner"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"strconv"
+)
+
+func (a api) coverHandler() gin.HandlerFunc {
+	cache := newImageCache(a.safeCachePath())
+	return func(c *gin.Context) {
+		var id pgtype.UUID
+		if id.Scan(c.Param("id")) != nil {
+			fail(c, 400, "无效的来源编号")
+			return
+		}
+		page := 1
+		reading := c.Param("page") != ""
+		if reading {
+			n, e := strconv.ParseUint(c.Param("page"), 10, 31)
+			if e != nil || n == 0 {
+				fail(c, 400, "页码从 1 开始")
+				return
+			}
+			page = int(n)
+		}
+		ctx := c.Request.Context()
+		var dir, relative, format, entry, version, hint string
+		err := a.pool.QueryRow(ctx, `SELECT r.root_path,s.relative_path,s.format,CASE WHEN s.format='PDF' THEN ($2::int+1)::text ELSE s.entries->>($2::int) END,s.id::text||'/'||s.media_version::text,s.encoding_hint FROM sources s JOIN library_roots r ON r.id=s.root_id WHERE s.id=$1 AND NOT s.missing AND s.format IN ('IMAGES','ZIP','RAR4','RAR5','PDF','EPUB') AND CASE WHEN s.format='PDF' THEN s.page_count ELSE jsonb_array_length(s.entries) END>$2::int`, id, page-1).Scan(&dir, &relative, &format, &entry, &version, &hint)
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(c, 404, "图片不存在或暂不支持该格式")
+			return
+		}
+		if failed(c, err) {
+			return
+		}
+		settings, err := a.q.Settings(ctx)
+		if failed(c, err) {
+			return
+		}
+		spec := scanner.Spec{Width: int(settings.CoverWidth), Height: int(settings.CoverWidth) * 3 / 2, Quality: int(settings.CoverQuality)}
+		if reading {
+			spec = scanner.Spec{Width: int(settings.PageWidth), Height: 8192, Quality: int(settings.PageQuality)}
+		}
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
+		data, hit, err := cache.get(ctx, key, settings, func() ([]byte, error) {
+			return scanner.RenderWithEncoding(ctx, dir, relative, format, entry, spec, hint)
+		})
+		if errors.Is(err, scanner.ErrCoverLimit) {
+			fail(c, 413, "图片超过安全处理上限")
+			return
+		}
+		if err != nil {
+			fail(c, 422, "图片暂不可用")
+			return
+		}
+		c.Header("X-Image-Cache", hit)
+		c.Data(200, "image/webp", data)
+	}
+}

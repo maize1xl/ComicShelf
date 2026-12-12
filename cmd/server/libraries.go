@@ -1,0 +1,259 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"comicshelf/internal/scanner"
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func (a api) libraries(g *gin.RouterGroup) {
+	g.GET("/directories", directories)
+	handler := a.coverHandler()
+	g.GET("/sources/:id/cover", handler)
+	g.GET("/sources/:id/pages/:page", handler)
+	slot := make(chan struct{}, 1)
+	var scans sync.Map
+	g.POST("/libraries/:id/cancel", func(c *gin.Context) {
+		key := c.Param("id")
+		if cancel, ok := scans.Load(key); ok {
+			cancel.(context.CancelFunc)()
+			c.Status(202)
+			return
+		}
+		fail(c, 409, "扫描已结束或不在当前实例")
+	})
+	a.catalog(g)
+	g.GET("/libraries", func(c *gin.Context) {
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
+ CASE WHEN r.status='running' AND r.started_at < now()-interval '30 minutes' THEN 'failed' ELSE r.status END AS status,
+ r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
+ count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
+ count(s.id) FILTER(WHERE s.missing) AS missing,
+ coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages
+ FROM libraries l JOIN library_roots r ON r.library_id=l.id LEFT JOIN sources s ON s.root_id=r.id GROUP BY l.id,r.id ORDER BY l.created_at,r.root_path`)
+		if failed(c, e) {
+			return
+		}
+		data, e := pgx.CollectRows(rows, pgx.RowToMap)
+		if !failed(c, e) {
+			c.JSON(200, data)
+		}
+	})
+	g.POST("/libraries", a.addRoot)
+	g.GET("/libraries/:id/sources", func(c *gin.Context) {
+		var id pgtype.UUID
+		if id.Scan(c.Param("id")) != nil {
+			fail(c, 400, "资源库编号无效")
+			return
+		}
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,relative_path AS path,format,page_count AS pages,jsonb_array_length(entries) AS parts,issue,missing FROM sources WHERE root_id=$1 ORDER BY missing,issue<>'' DESC,relative_path`, id)
+		if failed(c, e) {
+			return
+		}
+		items, e := pgx.CollectRows(rows, pgx.RowToMap)
+		if !failed(c, e) {
+			c.JSON(200, items)
+		}
+	})
+	g.POST("/libraries/:id/scan", func(c *gin.Context) {
+		var id pgtype.UUID
+		if id.Scan(c.Param("id")) != nil {
+			fail(c, 400, "资源库编号无效")
+			return
+		}
+		// A committed result can become visible just before the previous worker returns.
+		select {
+		case slot <- struct{}{}:
+		case <-c.Request.Context().Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+			fail(c, 409, "已有扫描正在进行")
+			return
+		}
+		var path, token string
+		e := a.pool.QueryRow(c.Request.Context(), `UPDATE library_roots SET status='running',started_at=now(),scan_id=gen_random_uuid() WHERE id=$1 AND (status<>'running' OR started_at<now()-interval '30 minutes') RETURNING root_path,scan_id::text`, id).Scan(&path, &token)
+		if e != nil {
+			<-slot
+			if errors.Is(e, pgx.ErrNoRows) {
+				fail(c, 409, "目录不存在或正在扫描")
+			} else {
+				failed(c, e)
+			}
+			return
+		}
+		scanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		key := c.Param("id")
+		scans.Store(key, cancel)
+		go func() { defer func() { scans.Delete(key); cancel(); <-slot }(); a.runScan(scanCtx, id, token, path) }()
+		c.JSON(202, gin.H{"status": "running", "scan_id": token})
+	})
+}
+func within(parent, child string) bool {
+	rel, e := filepath.Rel(parent, child)
+	return e == nil && (rel == "." || filepath.IsLocal(rel))
+}
+func (a api) addRoot(c *gin.Context) {
+	var in struct{ Name, Path string }
+	if c.ShouldBindJSON(&in) != nil {
+		fail(c, 400, "请填写资源库名称和路径")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	dir, e := scanner.Canonical(strings.TrimSpace(in.Path))
+	if e == nil && (within(dir, cachePath()) || within(cachePath(), dir)) {
+		fail(c, 409, "资源目录不能与图片缓存重叠")
+		return
+	}
+	if e != nil || name == "" || len([]rune(name)) > 60 {
+		fail(c, 400, "请填写 1–60 字的库名和服务端可读的绝对目录，不能选磁盘根目录")
+		return
+	}
+	ctx := c.Request.Context()
+	tx, e := a.pool.Begin(ctx)
+	if failed(c, e) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	_, e = tx.Exec(ctx, "LOCK TABLE library_roots IN SHARE ROW EXCLUSIVE MODE")
+	if failed(c, e) {
+		return
+	}
+	rows, e := tx.Query(ctx, "SELECT root_path FROM library_roots")
+	if failed(c, e) {
+		return
+	}
+	paths, e := pgx.CollectRows(rows, pgx.RowTo[string])
+	if failed(c, e) {
+		return
+	}
+	for _, p := range paths {
+		if within(p, dir) || within(dir, p) {
+			fail(c, 409, "目录已存在或与其他根目录重叠")
+			return
+		}
+	}
+	_, e = tx.Exec(ctx, `WITH lib AS (INSERT INTO libraries(name) VALUES($1) ON CONFLICT(name) DO UPDATE SET name=excluded.name RETURNING id) INSERT INTO library_roots(library_id,root_path) SELECT id,$2 FROM lib`, name, dir)
+	if failed(c, e) || failed(c, tx.Commit(ctx)) {
+		return
+	}
+	c.Status(204)
+}
+func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string) {
+	status := "failed"
+	defer func() {
+		if recover() != nil {
+			slog.Error("扫描解析异常")
+		}
+		if status == "ready" {
+			return
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			status = "cancelled"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := a.pool.Exec(ctx, `UPDATE library_roots SET status=$3,scan_note=CASE $3 WHEN 'offline' THEN '目录离线或权限不足' WHEN 'empty' THEN '空目录，保留上次索引' WHEN 'cancelled' THEN '扫描已取消' ELSE '解析中断或超出预算，保留上次索引' END WHERE id=$1 AND scan_id=$2::text::uuid`, id, token, status)
+		if err != nil {
+			slog.Error("无法更新扫描状态")
+		}
+	}()
+	// The request is detached. The scan owns its cancellation and deadline.
+	if canonical, e := scanner.Canonical(dir); e != nil || canonical != dir {
+		status = "offline"
+		return
+	}
+	prior, e := a.previous(ctx, id)
+	if e != nil {
+		return
+	}
+	items, e := scanner.Index(ctx, dir, prior, true)
+	if e != nil {
+		var pathErr *os.PathError
+		if errors.As(e, &pathErr) || errors.Is(e, fs.ErrPermission) {
+			status = "offline"
+		}
+		return
+	}
+	if len(items) == 0 {
+		status = "empty"
+		return
+	}
+	if e = a.storeScan(ctx, id, token, items); e != nil {
+		slog.Error("扫描事务未提交", "scan", token)
+		return
+	}
+	status = "ready"
+}
+func (a api) previous(ctx context.Context, id pgtype.UUID) (map[string]scanner.Item, error) {
+	rows, e := a.pool.Query(ctx, `SELECT relative_path,format,page_count,entries,issue,stamp,digest,embedded,encoding_hint FROM sources WHERE root_id=$1 AND NOT missing`, id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	m := map[string]scanner.Item{}
+	for rows.Next() {
+		var x scanner.Item
+		if e := rows.Scan(&x.Path, &x.Format, &x.Count, &x.Entries, &x.Issue, &x.Stamp, &x.Digest, &x.Embedded, &x.Encoding); e != nil {
+			return nil, e
+		}
+		m[x.Path] = x
+	}
+	return m, rows.Err()
+}
+func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items []scanner.Item) error {
+	tx, e := a.pool.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(ctx)
+	tag, e := tx.Exec(ctx, `UPDATE library_roots SET status='ready',scanned_at=now() WHERE id=$1 AND scan_id=$2::text::uuid`, id, token)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("stale scan")
+	}
+	_, e = tx.Exec(ctx, `CREATE TEMP TABLE scan_stage (p text PRIMARY KEY,f text,n integer,entries jsonb,issue text,stamp text,digest text,embedded jsonb,reused boolean) ON COMMIT DROP`)
+	if e != nil {
+		return e
+	}
+	_, e = tx.CopyFrom(ctx, pgx.Identifier{"scan_stage"}, []string{"p", "f", "n", "entries", "issue", "stamp", "digest", "embedded", "reused"}, pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
+		v := items[i]
+		if v.Entries == nil {
+			v.Entries = []string{}
+		}
+		return []any{v.Path, v.Format, v.Count, v.Entries, v.Issue, v.Stamp, v.Digest, v.Embedded, v.Reused}, nil
+	}))
+	if e != nil {
+		return e
+	}
+	// Only relocate a source when its complete content hash is unique on both sides.
+	_, e = tx.Exec(ctx, `WITH old AS (SELECT id,relative_path,digest,count(*) OVER(PARTITION BY digest) AS copies FROM sources WHERE root_id=$1 AND digest<>'' AND encoding_hint=''), fresh AS (SELECT p,digest,count(*) OVER(PARTITION BY digest) AS copies FROM scan_stage WHERE digest<>'') UPDATE sources s SET relative_path=f.p FROM old o JOIN fresh f USING(digest) WHERE s.id=o.id AND o.copies=1 AND f.copies=1 AND NOT EXISTS(SELECT FROM scan_stage WHERE p=o.relative_path) AND NOT EXISTS(SELECT FROM sources WHERE root_id=$1 AND relative_path=f.p)`, id)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec(ctx, `UPDATE library_roots SET scan_note='',scan_ms=greatest(0,extract(epoch from (clock_timestamp()-started_at))*1000)::bigint,reused=(SELECT count(*) FROM scan_stage WHERE reused) WHERE id=$1`, id)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec(ctx, `INSERT INTO sources(root_id,relative_path,format,page_count,entries,issue,stamp,digest,embedded) SELECT $1,p,f,n,entries,issue,stamp,digest,embedded FROM scan_stage ON CONFLICT(root_id,relative_path) DO UPDATE SET format=excluded.format,page_count=excluded.page_count,entries=excluded.entries,issue=excluded.issue,missing=false,stamp=excluded.stamp,digest=excluded.digest,embedded=excluded.embedded,media_version=sources.media_version+1 WHERE (sources.format,sources.page_count,sources.entries,sources.issue,sources.missing,sources.stamp,sources.digest,sources.embedded) IS DISTINCT FROM (excluded.format,excluded.page_count,excluded.entries,excluded.issue,false,excluded.stamp,excluded.digest,excluded.embedded)`, id)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec(ctx, `UPDATE sources SET missing=true WHERE root_id=$1 AND NOT missing AND NOT EXISTS(SELECT FROM scan_stage WHERE p=relative_path)`, id)
+	if e != nil {
+		return e
+	}
+	return tx.Commit(ctx)
+}

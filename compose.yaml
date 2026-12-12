@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: comicshelf
+      POSTGRES_DB: comicshelf
+      POSTGRES_PASSWORD: ${COMICSHELF_DB_PASSWORD:?Set a random hexadecimal database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U comicshelf -d comicshelf"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  comicshelf:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      COMICSHELF_DATABASE_URL: postgres://comicshelf:${COMICSHELF_DB_PASSWORD}@postgres:5432/comicshelf?sslmode=disable
+      COMICSHELF_SETUP_KEY: ${COMICSHELF_SETUP_KEY:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    volumes:
+      - media_cache:/app/data
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    restart: unless-stopped
+volumes:
+  pgdata:
+  media_cache:

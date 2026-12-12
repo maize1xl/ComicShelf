@@ -1,0 +1,149 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func TestMissingDatabase(t *testing.T) {
+	if _, err := open(context.Background(), "", ""); err == nil {
+		t.Fatal("missing URL accepted")
+	}
+}
+
+func TestFoundation(t *testing.T) {
+	raw := os.Getenv("COMICSHELF_TEST_URL")
+	if raw == "" {
+		t.Skip("set COMICSHELF_TEST_URL to run PostgreSQL checks")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, raw)
+	if err != nil {
+		t.Fatal("test database unavailable")
+	}
+	defer conn.Close(ctx)
+	schema := "cs_test_" + strings.ToLower(rand.Text())
+	if _, err = conn.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal("invalid test URL")
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	key := rand.Text()
+	p, err := open(ctx, u.String(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	h := router(p, key)
+	call := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-ComicShelf", "1")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	var cookie *http.Cookie
+	check := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := call(method, path, body, cookie)
+		if w.Code != want {
+			t.Fatalf("%s: got %d, want %d", path, w.Code, want)
+		}
+		return w
+	}
+	if !strings.Contains(check("GET", "/", "", 200).Body.String(), "/assets/") {
+		t.Fatal("missing embedded UI")
+	}
+	check("GET", "/health", "", 200)
+	const api = "/api/v1/"
+	check("GET", api+"settings", "", 401)
+	check("GET", api+"sources/00000000-0000-0000-0000-000000000000/pages/1", "", 401)
+	check("GET", api+"libraries", "", 401)
+	check("GET", api+"libraries/00000000-0000-0000-0000-000000000000/catalog", "", 401)
+	check("PUT", api+"sources/00000000-0000-0000-0000-000000000000/metadata", "{}", 401)
+	check("GET", api+"sources/00000000-0000-0000-0000-000000000000/parts/1", "", 401)
+	check("GET", api+"directories", "", 401)
+	check("GET", api+"sources/00000000-0000-0000-0000-000000000000/cover", "", 401)
+	check("POST", api+"libraries", "{}", 401)
+	check("POST", api+"login", "{}", 409)
+	check("POST", api+"setup", "{}", 403)
+	pass := rand.Text()[:6]
+	check("POST", api+"setup", fmt.Sprintf(`{"username":"admin","password":"%s","key":"%s"}`, pass[:5], key), 400)
+	creds := func(n int) string {
+		return fmt.Sprintf(`{"username":"admin%d","password":"%s","key":"%s"}`, n, pass, key)
+	}
+	type result struct {
+		n int
+		w *httptest.ResponseRecorder
+	}
+	ch := make(chan result, 2)
+	for n := range 2 {
+		go func() { ch <- result{n, call("POST", api+"setup", creds(n), nil)} }()
+	}
+	winner := -1
+	for range 2 {
+		v := <-ch
+		switch v.w.Code {
+		case 204:
+			winner = v.n
+			cookie = v.w.Result().Cookies()[0]
+		case 409:
+		default:
+			t.Fatalf("setup %d", v.w.Code)
+		}
+	}
+	var count int
+	if err = p.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 || winner < 0 {
+		t.Fatal("administrator race")
+	}
+	testLibraries(t, check)
+	check("POST", api+"setup", creds(0), 409)
+	check("GET", api+"me", "", 200)
+	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`
+	check("PUT", api+"settings", strings.Replace(body, "}", `,"workers":0}`, 1), 400)
+	body = strings.Replace(body, "}", `,"cover_width":480,"auto_clean":false}`, 1)
+	check("PUT", api+"settings", body, 200)
+	var audited bool
+	if err = p.QueryRow(ctx, `SELECT snapshot->>'cover_width'='480' AND snapshot->>'auto_clean'='false' FROM settings_history WHERE revision=2`).Scan(&audited); err != nil || !audited {
+		t.Fatal("media audit", err)
+	}
+	check("PUT", api+"settings", body, 409)
+	check("POST", api+"logout", "", 204)
+	check("GET", api+"settings", "", 401)
+	p.Close()
+	again, err := open(ctx, u.String(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	h = router(again, "")
+	cookie = check("POST", api+"login", creds(winner), 204).Result().Cookies()[0]
+	got := check("GET", api+"settings", "", 200).Body.String()
+	if !strings.Contains(got, "云间书架") || !strings.Contains(got, `"theme":"dark"`) || !strings.Contains(got, `"show_status":false`) {
+		t.Fatal("settings lost")
+	}
+	var history []map[string]any
+	if json.Unmarshal(check("GET", api+"history", "", 200).Body.Bytes(), &history) != nil || len(history) != 2 || history[0]["site_name"] != "云间书架" {
+		t.Fatal("history mismatch")
+	}
+}

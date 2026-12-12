@@ -1,0 +1,16 @@
+.workbuddy/
+.local/
+.sheet-materials/
+.*.ref/
+*.xlsx
+.env*
+web/node_modules/
+cmd/media/node_modules/
+web/dist/
+*.exe
+/bin/
+/data/
+cmd/server/data/
+/processed_image_*.png
+web/src/A_gorgeous_original_Japanese_a_*.png
+web/src/bookshop.webp
