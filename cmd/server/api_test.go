@@ -12,8 +12,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
+
+func TestAvatarPreviewSecurityPolicy(t *testing.T) {
+	r := gin.New()
+	r.Use(securityHeaders)
+	r.GET("/", func(c *gin.Context) { c.String(200, "avatar page") })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	policy := w.Header().Get("Content-Security-Policy")
+	directives := map[string]string{}
+	for _, directive := range strings.Split(policy, ";") {
+		parts := strings.Fields(directive)
+		if len(parts) > 0 {
+			directives[parts[0]] = strings.Join(parts[1:], " ")
+		}
+	}
+	if directives["img-src"] != "'self' data:" {
+		t.Fatalf("local avatar preview blocked: %s", policy)
+	}
+	if directives["default-src"] != "'self'" || directives["frame-ancestors"] != "'none'" || directives["base-uri"] != "'none'" {
+		t.Fatalf("unexpected security policy: %s", policy)
+	}
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing nosniff")
+	}
+}
 
 func TestMissingDatabase(t *testing.T) {
 	if _, err := open(context.Background(), "", ""); err == nil {

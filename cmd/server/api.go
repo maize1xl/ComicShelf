@@ -44,6 +44,12 @@ func cookie(c *gin.Context, value string, age int) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie("cs_session", value, age, "/", "", secureTransport(c), true)
 }
+func securityHeaders(c *gin.Context) {
+	c.Header("X-Content-Type-Options", "nosniff")
+	// Local avatar previews use FileReader data URLs. Keep scripts and all
+	// other resources restricted to the application origin.
+	c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+}
 func router(pool *pgxpool.Pool, key string) http.Handler {
 	a := api{pool: pool, q: db.New(pool), key: key, limit: rate.NewLimiter(1, 10)}
 	a.images = newImageCache(a.safeCachePath())
@@ -51,10 +57,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	r := gin.New()
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))
 	r.SetTrustedProxies(nil)
-	r.Use(func(c *gin.Context) {
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-	})
+	r.Use(securityHeaders)
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
 	r.StaticFS("/assets", http.FS(assets))
