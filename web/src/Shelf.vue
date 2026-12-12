@@ -622,7 +622,8 @@ onUnmounted(() => {
             </div>
             <button
               v-if="!edit"
-              class="primary"
+              class="primary volume-read-button"
+              :aria-label="`阅读${v.number ? '第 ' + v.number + ' ' + v.kind : v.kind || '单册'}`"
               :disabled="
                 !detail.volumes.some(
                   (s) =>
@@ -634,7 +635,7 @@ onUnmounted(() => {
               "
               @click="readBook(v.id)"
             >
-              <BookOpen :size="16" />阅读
+              <BookOpen :size="18" aria-hidden="true" /><span>阅读</span>
             </button>
             <div v-if="edit" class="volume-actions">
               <button
@@ -1126,6 +1127,28 @@ h2 {
   border-radius: 12px;
   margin: 10px 0;
 }
+.volume-row .volume-read-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: 104px;
+  min-height: 44px;
+  padding: 10px 20px;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.volume-read-button svg {
+  display: block;
+  flex-shrink: 0;
+}
+.volume-read-button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
 .volume-info {
   min-width: 0;
   flex: 1;
@@ -1182,6 +1205,18 @@ h2 {
 }
 .organize {
   margin-bottom: 28px;
+}
+@media (max-width: 600px) {
+  .volume-row {
+    flex-wrap: wrap;
+    padding: 16px;
+    gap: 14px;
+  }
+  .volume-row .volume-read-button {
+    flex-basis: 100%;
+    width: 100%;
+    min-height: 46px;
+  }
 }
 @media (max-width: 760px) {
   .shelf-shell {
