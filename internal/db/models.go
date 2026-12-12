@@ -8,12 +8,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ApiToken struct {
+	ID         pgtype.UUID        `json:"id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	Name       string             `json:"name"`
+	Digest     []byte             `json:"digest"`
+	Prefix     string             `json:"prefix"`
+	Scopes     []string           `json:"scopes"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
+}
+
+type ApiTokenRoot struct {
+	TokenID pgtype.UUID `json:"token_id"`
+	RootID  pgtype.UUID `json:"root_id"`
+}
+
 type CatalogChange struct {
 	ID        int64              `json:"id"`
 	SourceID  pgtype.UUID        `json:"source_id"`
 	Actor     pgtype.UUID        `json:"actor"`
 	Value     []byte             `json:"value"`
 	ChangedAt pgtype.Timestamptz `json:"changed_at"`
+}
+
+type IntegrationSetting struct {
+	Singleton    bool  `json:"singleton"`
+	ApiEnabled   bool  `json:"api_enabled"`
+	McpEnabled   bool  `json:"mcp_enabled"`
+	WriteEnabled bool  `json:"write_enabled"`
+	Revision     int64 `json:"revision"`
 }
 
 type Library struct {

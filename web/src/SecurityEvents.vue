@@ -15,6 +15,10 @@ const kind = ref(""),
   before = ref(0),
   busy = ref(false);
 const actions: Record<string, string> = {
+  "integration.configure": "修改开放模块设置",
+  "token.create": "创建访问令牌",
+  "token.revoke": "撤销访问令牌",
+  "token.write": "令牌执行写入",
   "task.enqueue": "创建扫描任务",
   "task.start": "开始扫描任务",
   "task.cancel": "请求取消任务",

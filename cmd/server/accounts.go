@@ -204,6 +204,12 @@ func (a api) updateUser(c *gin.Context) {
 	if failed(c, e) || accountError(c, grants(ctx, tx, id, v.Roots)) {
 		return
 	}
+	if hash != "" || !v.Enabled {
+		_, e = tx.Exec(ctx, `UPDATE api_tokens SET revoked_at=now() WHERE user_id=$1::uuid AND revoked_at IS NULL`, id)
+		if failed(c, e) {
+			return
+		}
+	}
 	_, e = tx.Exec(ctx, `DELETE FROM user_sessions WHERE user_id=$1::uuid`, id)
 	if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "user.update_and_revoke", id)) || failed(c, tx.Commit(ctx)) {
 		return
@@ -290,6 +296,10 @@ func (a api) changePassword(c *gin.Context) {
 	}
 	if tag.RowsAffected() != 1 {
 		fail(c, 409, "账号状态已更新，请重新登录")
+		return
+	}
+	_, e = tx.Exec(ctx, `UPDATE api_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, user)
+	if failed(c, e) {
 		return
 	}
 	_, e = tx.Exec(ctx, `DELETE FROM user_sessions WHERE user_id=$1`, user)

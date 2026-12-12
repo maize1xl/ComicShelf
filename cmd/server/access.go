@@ -10,7 +10,7 @@ import (
 
 // scopeSQL only interpolates UUIDs loaded from the authorization table, never request text.
 func scopeSQL(c *gin.Context, column string) string {
-	if c.GetString("role") == "admin" {
+	if c.GetString("role") == "admin" && !c.GetBool("token") {
 		return "true"
 	}
 	roots, _ := c.Get("roots")
@@ -33,6 +33,10 @@ func bookScope(c *gin.Context, column string) string {
 	return column + " IN (SELECT b.id FROM shelf_books b JOIN shelf_editions e ON e.id=b.edition_id JOIN shelf_series t ON t.id=e.series_id WHERE " + scopeSQL(c, "t.root_id") + ")"
 }
 func (a api) authenticate(c *gin.Context) {
+	if c.GetHeader("Authorization") != "" {
+		a.authenticateToken(c)
+		return
+	}
 	var u db.AdminRow
 	var role, name string
 	e := a.pool.QueryRow(c.Request.Context(), `SELECT u.id,u.username,CASE WHEN u.is_admin THEN 'admin' ELSE u.role END,u.display_name FROM users u JOIN user_sessions s ON s.user_id=u.id WHERE s.digest=$1 AND s.expires_at>now() AND u.enabled`, session(c)).Scan(&u.ID, &u.Username, &role, &name)
@@ -89,10 +93,13 @@ func (a api) allowObject(c *gin.Context, kind, id string) bool {
 	return true
 }
 func (a api) authorize(c *gin.Context) {
+	if c.GetBool("token") && !a.authorizeToken(c) {
+		return
+	}
 	role := c.GetString("role")
 	path := strings.TrimPrefix(c.FullPath(), "/api/v1")
 	write := c.Request.Method != "GET"
-	adminOnly := strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
+	adminOnly := path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
 	if adminOnly && role != "admin" {
 		fail(c, 403, "需要系统管理员权限")
 		return
@@ -111,7 +118,7 @@ func (a api) authorize(c *gin.Context) {
 		a.allowObject(c, "root", id)
 		return
 	}
-	if role == "admin" {
+	if role == "admin" && !c.GetBool("token") {
 		return
 	}
 	switch {

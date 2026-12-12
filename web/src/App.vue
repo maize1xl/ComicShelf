@@ -22,6 +22,7 @@ import Shelf from "./Shelf.vue";
 import Personal from "./Personal.vue";
 import Account from "./Account.vue";
 import Management from "./Management.vue";
+import Integrations from "./Integrations.vue";
 import Users from "./Users.vue";
 import SSO from "./SSO.vue";
 import SecurityEvents from "./SecurityEvents.vue";
@@ -160,7 +161,7 @@ run(() => admin.load()).then(() => {
     >
       <span class="max-w-32 truncate">{{ admin.name }}</span
       ><LogOut :size="16" />退出</button
-    ><small v-else>v0.7.0</small>
+    ><small v-else>v0.8.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -223,7 +224,9 @@ run(() => admin.load()).then(() => {
   <main
     v-else-if="draft && admin.canManage"
     class="panel"
-    :class="{ 'operations-panel': admin.page === 'management' }"
+    :class="{
+      'operations-panel': ['management', 'integrations'].includes(admin.page),
+    }"
   >
     <aside>
       <button @click="admin.page = 'shelf'">← 返回漫画书架</button>
@@ -262,6 +265,13 @@ run(() => admin.load()).then(() => {
         >
           <History />变更记录
         </button>
+        <button
+          v-if="admin.isAdmin"
+          :class="{ selected: admin.page === 'integrations' }"
+          @click="admin.page = 'integrations'"
+        >
+          MCP与开放接口
+        </button>
         <template v-if="admin.isAdmin"
           ><button
             :class="{ selected: admin.page === 'users' }"
@@ -293,6 +303,9 @@ run(() => admin.load()).then(() => {
         "
       />
       <Users v-else-if="admin.page === 'users' && admin.isAdmin" />
+      <Integrations
+        v-else-if="admin.page === 'integrations' && admin.isAdmin"
+      />
       <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
       <SecurityEvents v-else-if="admin.page === 'security' && admin.isAdmin" />
       <Libraries
@@ -375,7 +388,7 @@ run(() => admin.load()).then(() => {
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.7.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.8.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >

@@ -61,7 +61,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.7.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.8.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
@@ -93,8 +93,9 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	v.POST("/setup", a.auth(true))
 	v.POST("/login", a.auth(false))
 	a.oidcPublic(v)
-	admin := v.Group("", a.authenticate, a.authorize)
+	admin := v.Group("", a.authenticate, a.authorize, a.externalAudit)
 	a.accounts(admin)
+	a.integrations(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)
@@ -126,6 +127,9 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		}
 	})
 	a.libraries(admin)
+	a.mountMCP(r)
+	spec := openAPISpec(r.Routes())
+	v.GET("/openapi.json", func(c *gin.Context) { c.JSON(200, spec) })
 	return r
 }
 func (a api) auth(setup bool) gin.HandlerFunc {

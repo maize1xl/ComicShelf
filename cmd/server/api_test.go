@@ -136,6 +136,7 @@ func TestFoundation(t *testing.T) {
 	stopWorker()
 	<-workerDone
 	testTasks(t, p, check)
+	testOpenAccess(t, p, check)
 	check("POST", api+"setup", creds(0), 409)
 	check("GET", api+"me", "", 200)
 	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`

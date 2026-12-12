@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { request, useAdmin, ApiError } from "./store";
+import Tokens from "./Tokens.vue";
 type Account = {
   display_name: string;
   has_password: boolean;
@@ -112,7 +113,9 @@ onMounted(() => run(load));
         </form>
         <form v-if="data.has_password" @submit.prevent="run(change)">
           <h2>修改密码</h2>
-          <p>修改后所有设备需重新登录。密码至少6个字符，最多72字节。</p>
+          <p>
+            修改后所有设备需重新登录，访问令牌也会撤销。密码至少6个字符，最多72字节。
+          </p>
           <label
             >当前密码<input
               type="password"
@@ -191,6 +194,7 @@ onMounted(() => run(load));
             </button>
           </article>
         </section>
+        <Tokens />
       </template>
     </div>
   </main>
