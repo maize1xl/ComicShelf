@@ -7,6 +7,9 @@
 !cmd/media/package*.json
 !cmd/media/render.cjs
 !cmd/media/pdf.cjs
+!cmd/media/check.cjs
+!cmd/ops/
+!cmd/ops/*.go
 !cmd/server/
 !cmd/server/*.go
 !internal/

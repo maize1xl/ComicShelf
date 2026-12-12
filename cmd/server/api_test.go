@@ -138,6 +138,12 @@ func TestFoundation(t *testing.T) {
 	testTasks(t, p, check)
 	testOpenAccess(t, p, check)
 	testPT(t, p, check)
+	diagnostics := check("GET", api+"operations", "", 200).Body.String()
+	if !strings.Contains(diagnostics, `"available":true`) || strings.Contains(diagnostics, "password") {
+		t.Fatal("diagnostics contract", diagnostics)
+	}
+	check("GET", "/live", "", 200)
+	check("GET", "/health", "", 200)
 	check("POST", api+"setup", creds(0), 409)
 	check("GET", api+"me", "", 200)
 	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`
@@ -174,5 +180,12 @@ func TestFoundation(t *testing.T) {
 	var history []map[string]any
 	if json.Unmarshal(check("GET", api+"history", "", 200).Body.Bytes(), &history) != nil || len(history) != 2 || history[0]["site_name"] != "云间书架" {
 		t.Fatal("history mismatch")
+	}
+	if _, err = again.Exec(ctx, `INSERT INTO goose_db_version(version_id,is_applied) VALUES(999,true)`); err != nil {
+		t.Fatal(err)
+	}
+	if newer, err := open(ctx, u.String(), ""); err == nil {
+		newer.Close()
+		t.Fatal("newer schema accepted by older application")
 	}
 }

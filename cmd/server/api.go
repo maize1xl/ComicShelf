@@ -42,7 +42,7 @@ func digest(s string) []byte        { sum := sha256.Sum256([]byte(s)); return su
 func session(c *gin.Context) []byte { v, _ := c.Cookie("cs_session"); return digest(v) }
 func cookie(c *gin.Context, value string, age int) {
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("cs_session", value, age, "/", "", c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https", true)
+	c.SetCookie("cs_session", value, age, "/", "", secureTransport(c), true)
 }
 func router(pool *pgxpool.Pool, key string) http.Handler {
 	a := api{pool: pool, q: db.New(pool), key: key, limit: rate.NewLimiter(1, 10)}
@@ -59,11 +59,12 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	assets, _ := fs.Sub(dist, "assets")
 	r.StaticFS("/assets", http.FS(assets))
 	r.GET("/", func(c *gin.Context) { c.Header("Cache-Control", "no-cache"); c.FileFromFS("/", http.FS(dist)) })
+	r.GET("/live", func(c *gin.Context) { c.JSON(200, gin.H{"status": "alive"}) })
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.10.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": appVersion})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
@@ -100,6 +101,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	a.integrations(admin)
 	a.pt(admin)
 	a.cacheManagement(admin)
+	a.operations(admin)
 	a.opds(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {

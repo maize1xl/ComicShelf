@@ -1,0 +1,35 @@
+# External PostgreSQL deployment. No local database service is created.
+services:
+  comicshelf:
+    build: .
+    environment:
+      COMICSHELF_DATABASE_URL: ${COMICSHELF_DATABASE_URL:?Set external PostgreSQL URL}
+      COMICSHELF_SETUP_KEY: ${COMICSHELF_SETUP_KEY:-}
+      COMICSHELF_TRUSTED_PROXIES: ${COMICSHELF_TRUSTED_PROXIES:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    volumes:
+      - media_cache:/app/data
+      - type: bind
+        source: ${COMICSHELF_MEDIA_PATH:?Set an existing comic source directory}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    init: true
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+volumes:
+  media_cache:

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { request, ApiError, useAdmin } from "./store";
+import Operations from "./Operations.vue";
 type Root = {
   id: string;
   name: string;
@@ -239,7 +240,15 @@ onUnmounted(() => {
       >
         图片缓存
       </button>
+      <button
+        v-if="admin.isAdmin"
+        :class="{ selected: tab === 'operations' }"
+        @click="tab = 'operations'"
+      >
+        运行诊断
+      </button>
     </div>
+    <Operations v-if="tab === 'operations' && admin.isAdmin" />
     <section v-if="tab === 'cache' && admin.isAdmin" class="root-summary">
       <h2>图片缓存</h2>
       <p>

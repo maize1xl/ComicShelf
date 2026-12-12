@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +19,10 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+const appVersion = "0.11.0"
+const schemaVersion = 12
+const migrationLock int64 = 318704011
+
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
 	if url == "" {
 		return nil, errors.New("需要 COMICSHELF_DATABASE_URL")
@@ -26,20 +32,50 @@ func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
 		return nil, errors.New("数据库连接参数无效")
 	}
 	cfg.ConnConfig.RuntimeParams["application_name"] = "ComicShelf"
+	if cfg.MaxConns < 2 {
+		cfg.MaxConns = 2
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, errors.New("数据库连接参数无效")
+	}
+	lock, err := pool.Acquire(ctx)
+	if err != nil {
+		pool.Close()
+		return nil, errors.New("数据库连接失败")
+	}
+	if _, err = lock.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationLock); err != nil {
+		_ = lock.Conn().Close(context.Background())
+		lock.Release()
+		pool.Close()
+		return nil, errors.New("无法取得迁移锁")
+	}
+	releaseLock := func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := lock.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrationLock); err != nil {
+			_ = lock.Conn().Close(context.Background())
+		}
+		lock.Release()
 	}
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	goose.SetBaseFS(comicshelf.Assets)
 	err = goose.SetDialect("postgres")
 	if err == nil {
-		err = goose.UpContext(ctx, sqlDB, "migrations")
+		var version int64
+		version, err = goose.GetDBVersionContext(ctx, sqlDB)
+		if err == nil && version > schemaVersion {
+			err = errors.New("数据库版本高于程序版本，禁止降级启动")
+		}
+		if err == nil {
+			err = goose.UpContext(ctx, sqlDB, "migrations")
+		}
 	}
 	sqlDB.Close()
+	releaseLock()
 	if err != nil {
 		pool.Close()
-		return nil, errors.New("连接或迁移失败，请核对数据库连接和权限，升级失败请从备份恢复")
+		return nil, errors.New("连接或迁移失败，请核对连接、权限及数据库版本；不要覆盖恢复现有数据库")
 	}
 	ready, err := db.New(pool).Initialized(ctx)
 	if err != nil {
@@ -57,6 +93,9 @@ func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 func run() error {
+	if _, err := proxyAddresses(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	key := os.Getenv("COMICSHELF_SETUP_KEY")
@@ -80,17 +119,56 @@ func run() error {
 	srv := &http.Server{Addr: addr, Handler: router(pool, key), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
-	slog.Info("ComicShelf v0.10.0", "addr", addr)
+	slog.Info("ComicShelf", "version", appVersion, "addr", addr)
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdown)
 	}
 }
+func healthcheck() error {
+	addr := os.Getenv("COMICSHELF_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("invalid listen address")
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/health")
+	if err != nil {
+		return errors.New("readiness check failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return errors.New("service is not ready")
+	}
+	return nil
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println("ComicShelf", appVersion)
+			return
+		case "--healthcheck":
+			if healthcheck() != nil {
+				os.Exit(1)
+			}
+			return
+		default:
+			fmt.Fprintln(os.Stderr, "Supported options: --version, --healthcheck")
+			os.Exit(2)
+		}
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(); err != nil {
 		slog.Error("启动失败", "error", err)

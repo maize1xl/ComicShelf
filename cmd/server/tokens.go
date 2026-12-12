@@ -18,7 +18,7 @@ var tokenScopes = map[string]bool{"download:read": true, "library:read": true, "
 
 func (a api) authenticateToken(c *gin.Context) {
 	host, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
-	if c.Request.TLS == nil && !net.ParseIP(host).IsLoopback() {
+	if !secureTransport(c) && !net.ParseIP(host).IsLoopback() {
 		fail(c, 403, "访问令牌仅允许本机HTTP或HTTPS连接")
 		return
 	}
