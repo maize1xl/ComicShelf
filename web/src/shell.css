@@ -386,15 +386,15 @@ body:has(.app-layout) {
     .personal-pagination,
     .pt-tabs
   )
-  button,
-.app-content form > button {
+  button:not(.primary),
+.app-content form > button:not(.primary) {
   border: 1px solid var(--line);
   padding: 8px 14px;
   background: var(--card);
 }
 .app-content
   :is(.management-actions, .shelf-toolbar, .personal-actions)
-  button:hover {
+  button:not(.primary):hover {
   background: var(--tint);
 }
 .app-content input:not([type="checkbox"]):not([type="range"]),

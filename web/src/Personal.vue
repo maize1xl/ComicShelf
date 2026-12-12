@@ -394,6 +394,7 @@ onMounted(() => run(refresh));
               </p>
               <template v-if="i.state"
                 ><progress
+                  :aria-label="i.title + ' 阅读进度'"
                   :value="
                     i.state === 'completed'
                       ? 100
@@ -415,69 +416,77 @@ onMounted(() => run(refresh));
               <p v-if="i.readable === false">
                 来源不可用或已变化，请在作品详情检查。
               </p>
-              <div class="personal-actions">
-                <button
-                  v-if="i.book_id"
-                  :disabled="!i.readable || busy"
-                  class="primary"
-                  @click="read(i)"
-                >
-                  {{ tab === "bookmarks" ? "跳转书签" : "继续阅读" }}</button
-                ><button v-else @click="openWork(i.series_id)">查看作品</button>
-                <button
-                  v-if="tab === 'favorites'"
-                  :disabled="busy"
-                  @click="run(() => removeFavorite(i))"
-                >
-                  取消收藏
-                </button>
-                <template v-if="tab === 'list'"
-                  ><button
-                    :disabled="
-                      busy || activeList?.items.indexOf(i.series_id) === 0
-                    "
-                    @click="run(() => move(i, -1))"
+              <div class="personal-card-footer">
+                <div class="personal-actions">
+                  <button
+                    v-if="i.book_id"
+                    :disabled="!i.readable || busy"
+                    class="primary"
+                    @click="read(i)"
                   >
-                    上移</button
-                  ><button
-                    :disabled="
-                      busy ||
-                      activeList?.items.indexOf(i.series_id) ===
-                        (activeList?.items.length || 0) - 1
-                    "
-                    @click="run(() => move(i, 1))"
-                  >
-                    下移</button
-                  ><button
+                    {{ tab === "bookmarks" ? "跳转书签" : "继续阅读" }}</button
+                  ><button v-else @click="openWork(i.series_id)">
+                    查看作品
+                  </button>
+                  <button
+                    v-if="tab === 'favorites'"
                     :disabled="busy"
-                    @click="
+                    @click="run(() => removeFavorite(i))"
+                  >
+                    取消收藏
+                  </button>
+                  <template v-if="tab === 'list'"
+                    ><button
+                      :disabled="
+                        busy || activeList?.items.indexOf(i.series_id) === 0
+                      "
+                      @click="run(() => move(i, -1))"
+                    >
+                      上移</button
+                    ><button
+                      :disabled="
+                        busy ||
+                        activeList?.items.indexOf(i.series_id) ===
+                          (activeList?.items.length || 0) - 1
+                      "
+                      @click="run(() => move(i, 1))"
+                    >
+                      下移</button
+                    ><button
+                      :disabled="busy"
+                      @click="
+                        run(() =>
+                          saveList(
+                            activeList!.items.filter(
+                              (id) => id !== i.series_id,
+                            ),
+                          ),
+                        )
+                      "
+                    >
+                      移出书单
+                    </button></template
+                  >
+                </div>
+                <label
+                  class="reading-state"
+                  v-if="['reading', 'unread', 'completed'].includes(tab)"
+                  >阅读状态<select
+                    aria-label="阅读状态"
+                    :value="i.state"
+                    :disabled="busy || !i.readable"
+                    @change="
                       run(() =>
-                        saveList(
-                          activeList!.items.filter((id) => id !== i.series_id),
-                        ),
+                        state(i, ($event.target as HTMLSelectElement).value),
                       )
                     "
                   >
-                    移出书单
-                  </button></template
+                    <option value="unread">未读（重置到开头）</option>
+                    <option value="reading">在读（从开头开始）</option>
+                    <option value="completed">已读</option>
+                  </select></label
                 >
               </div>
-              <label v-if="['reading', 'unread', 'completed'].includes(tab)"
-                >阅读状态<select
-                  aria-label="阅读状态"
-                  :value="i.state"
-                  :disabled="busy || !i.readable"
-                  @change="
-                    run(() =>
-                      state(i, ($event.target as HTMLSelectElement).value),
-                    )
-                  "
-                >
-                  <option value="unread">未读（重置到开头）</option>
-                  <option value="reading">在读（从开头开始）</option>
-                  <option value="completed">已读</option>
-                </select></label
-              >
               <template v-if="tab === 'bookmarks'"
                 ><label
                   >书签备注<input v-model="i.note" maxlength="500"
@@ -601,6 +610,9 @@ onMounted(() => run(refresh));
   border-radius: 18px;
   padding: 20px;
   background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -615,10 +627,75 @@ onMounted(() => run(refresh));
   display: block;
 }
 .personal-card progress {
+  appearance: none;
+  display: block;
   width: 100%;
-  height: 7px;
-  accent-color: var(--accent);
-  margin: 12px 0;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--brand);
+  margin: 4px 0;
+}
+.personal-card progress::-webkit-progress-bar {
+  background: var(--line);
+  border-radius: 999px;
+}
+.personal-card progress::-webkit-progress-value {
+  background: var(--brand);
+  border-radius: 999px;
+}
+.personal-card progress::-moz-progress-bar {
+  background: var(--brand);
+  border-radius: 999px;
+}
+.personal-card > p {
+  margin: 0;
+}
+.personal-card > small {
+  color: var(--muted);
+}
+.personal-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.personal-card-footer .personal-actions {
+  margin: 0;
+  gap: 8px;
+}
+.personal-card-footer .personal-actions button {
+  min-height: 44px;
+  padding: 10px 20px;
+  font-size: 14px;
+}
+.personal-card-footer .reading-state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  min-width: 180px;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.personal-card-footer .reading-state select {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.personal-card button:focus-visible,
+.personal-card select:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
 }
 .personal-actions,
 .personal-pagination {
@@ -686,6 +763,28 @@ onMounted(() => run(refresh));
   }
 }
 @media (max-width: 600px) {
+  .personal-card {
+    padding: 16px;
+    border-radius: 14px;
+  }
+  .personal-card-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .personal-card-footer .personal-actions {
+    width: 100%;
+  }
+  .personal-card-footer .personal-actions button {
+    flex: 1;
+  }
+  .personal-card-footer .reading-state {
+    width: 100%;
+    min-width: 0;
+  }
+  .personal-card-footer .reading-state select {
+    font-size: 16px;
+  }
   .personal-shell {
     display: grid;
     grid-template-columns: 1fr;

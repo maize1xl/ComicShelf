@@ -33,6 +33,47 @@ type Source = {
   issue: string;
   missing: boolean;
 };
+type Schedule = {
+  root_id: string;
+  enabled: boolean;
+  interval_minutes: number;
+  revision: number;
+  next_run_at: string | null;
+  last_enqueued_at: string | null;
+};
+const schedules = ref<Schedule[]>([]);
+const scheduleDraft = ref<Schedule | null>(null);
+const scheduleNotice = ref("");
+const scheduleMap = computed(() =>
+  Object.fromEntries(schedules.value.map((s) => [s.root_id, s])),
+);
+const scheduleTime = (value: string | null | undefined) =>
+  value
+    ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
+    : "—";
+const intervalText = (minutes: number) =>
+  minutes % 1440 === 0
+    ? `${minutes / 1440} 天`
+    : minutes % 60 === 0
+      ? `${minutes / 60} 小时`
+      : `${minutes} 分钟`;
+function editSchedule(id: string) {
+  const saved = scheduleMap.value[id];
+  if (saved) scheduleDraft.value = { ...saved };
+  scheduleNotice.value = "";
+}
+async function saveSchedule() {
+  const draft = scheduleDraft.value;
+  if (!draft) return;
+  await request(`schedules/${draft.root_id}`, "PUT", {
+    enabled: draft.enabled,
+    interval_minutes: draft.interval_minutes,
+    revision: draft.revision,
+  });
+  scheduleDraft.value = null;
+  scheduleNotice.value = "扫描设置已保存";
+  await load();
+}
 const labels: Record<string, string> = {
   queued: "等待扫描队列",
   new: "等待首次扫描",
@@ -96,7 +137,12 @@ async function act(fn: () => Promise<void>) {
   }
 }
 async function load() {
-  roots.value = (await request<Library[]>("libraries")) || [];
+  const [libraries, plans] = await Promise.all([
+    request<Library[]>("libraries"),
+    request<Schedule[]>("schedules"),
+  ]);
+  roots.value = libraries || [];
+  schedules.value = plans || [];
   if (!loaded.value) adding.value = !roots.value.length;
   loaded.value = true;
   if (active.value && !running.value) await details(active.value);
@@ -154,6 +200,7 @@ act(load);
     <button :disabled="busy || !path" class="primary mt-5">添加到资源库</button>
   </form>
   <p role="alert" v-if="error">{{ error }}</p>
+  <p role="status" v-if="scheduleNotice">{{ scheduleNotice }}</p>
   <p v-if="!loaded && busy">正在读取资源库…</p>
   <section v-for="r in roots" :key="r.id">
     <div class="flex gap-3 items-center">
@@ -217,6 +264,75 @@ act(load);
               : "扫描目录"
         }}
       </button>
+    </div>
+    <div v-if="scheduleMap[r.id]" class="library-schedule">
+      <div class="schedule-summary">
+        <div>
+          <strong>自动扫描</strong
+          ><span>{{
+            scheduleMap[r.id]?.enabled
+              ? "每 " + intervalText(scheduleMap[r.id]!.interval_minutes)
+              : "已关闭"
+          }}</span>
+          <small v-if="scheduleMap[r.id]?.enabled"
+            >下次执行
+            {{
+              scheduleTime(scheduleMap[r.id]?.next_run_at)
+            }}（北京时间）</small
+          >
+        </div>
+        <button
+          type="button"
+          :disabled="busy"
+          :aria-expanded="scheduleDraft?.root_id === r.id"
+          @click="
+            scheduleDraft?.root_id === r.id
+              ? (scheduleDraft = null)
+              : editSchedule(r.id)
+          "
+        >
+          {{ scheduleDraft?.root_id === r.id ? "收起设置" : "扫描设置" }}
+        </button>
+      </div>
+      <form
+        v-if="scheduleDraft?.root_id === r.id"
+        class="schedule-editor"
+        @submit.prevent="act(saveSchedule)"
+      >
+        <label class="schedule-toggle"
+          ><input
+            type="checkbox"
+            v-model="scheduleDraft.enabled"
+            :disabled="busy"
+          />启用自动扫描</label
+        >
+        <label
+          >扫描间隔（分钟）<input
+            type="number"
+            v-model.number="scheduleDraft.interval_minutes"
+            min="15"
+            max="10080"
+            step="1"
+            required
+            :disabled="busy"
+        /></label>
+        <p>
+          支持 15 分钟至 7
+          天；停机错过的计划只补一次。关闭自动扫描不会取消已创建的任务。
+        </p>
+        <small
+          >最近调度
+          {{
+            scheduleTime(scheduleMap[r.id]?.last_enqueued_at)
+          }}（北京时间）</small
+        >
+        <div class="schedule-buttons">
+          <button class="primary" :disabled="busy">保存设置</button
+          ><button type="button" :disabled="busy" @click="scheduleDraft = null">
+            取消
+          </button>
+        </div>
+      </form>
     </div>
     <div v-if="active === r.id && r.status !== 'running'" class="mt-6">
       <label v-if="mode !== 'series'" class="flex items-center gap-2"
@@ -301,3 +417,97 @@ act(load);
     </div>
   </section>
 </template>
+<style scoped>
+.library-schedule {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.schedule-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.schedule-summary > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.schedule-summary span {
+  color: var(--brand);
+  background: var(--tint);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.schedule-summary small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.schedule-summary button,
+.schedule-buttons button {
+  min-height: 44px;
+  padding: 10px 16px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.schedule-editor {
+  margin-top: 16px;
+  padding: 16px;
+  box-shadow: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.schedule-editor > label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.schedule-editor .schedule-toggle {
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+}
+.schedule-toggle input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.schedule-editor input[type="number"] {
+  width: 100%;
+  max-width: 280px;
+  min-height: 44px;
+}
+.schedule-editor p,
+.schedule-editor small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.schedule-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+@media (max-width: 600px) {
+  .schedule-summary {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .schedule-editor {
+    padding: 12px;
+  }
+  .schedule-buttons button {
+    flex: 1;
+  }
+  .schedule-editor input[type="number"] {
+    max-width: none;
+    font-size: 16px;
+  }
+}
+</style>

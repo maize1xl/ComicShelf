@@ -8,7 +8,6 @@ import {
   LayoutDashboard,
   FolderOpen,
   ListTodo,
-  CalendarClock,
   Rss,
   Settings,
   Users,
@@ -50,7 +49,6 @@ const groups = computed(() => [
             { id: "management", label: "运行概览", icon: LayoutDashboard },
             { id: "libraries", label: "资源库", icon: FolderOpen },
             { id: "tasks", label: "扫描任务", icon: ListTodo },
-            { id: "schedules", label: "计划扫描", icon: CalendarClock },
             ...(admin.isAdmin
               ? [{ id: "pt", label: "PT与订阅", icon: Rss }]
               : []),

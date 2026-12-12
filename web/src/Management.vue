@@ -245,7 +245,6 @@ onUnmounted(() => {
         v-for="[id, name] in [
           ['overview', '运行概览'],
           ['tasks', '任务中心'],
-          ['schedules', '计划扫描'],
         ]"
         :key="id"
         :class="{ selected: tab === id }"

@@ -2,6 +2,9 @@
 import { ref, watch, computed, onMounted, onBeforeUnmount } from "vue";
 function followHash() {
   if (!admin.saved) return;
+  if (location.hash === "#page/schedules" && admin.canManage) {
+    window.history.replaceState(null, "", "#page/libraries");
+  }
   const page = location.hash.startsWith("#page/")
     ? location.hash.slice(6)
     : location.hash === "#account"
@@ -13,9 +16,7 @@ function followHash() {
     "shelf",
     "personal",
     "account",
-    ...(admin.canManage
-      ? ["management", "libraries", "tasks", "schedules"]
-      : []),
+    ...(admin.canManage ? ["management", "libraries", "tasks"] : []),
     ...(admin.isAdmin
       ? [
           "settings",
@@ -292,13 +293,9 @@ run(() => admin.load()).then(() => {
         <div class="min-w-0">
           <Management
             v-if="
-              [
-                'management',
-                'tasks',
-                'schedules',
-                'cache',
-                'operations',
-              ].includes(admin.page)
+              ['management', 'tasks', 'cache', 'operations'].includes(
+                admin.page,
+              )
             "
             :initial-tab="admin.page === 'management' ? 'overview' : admin.page"
             @navigate="navigatePage"
