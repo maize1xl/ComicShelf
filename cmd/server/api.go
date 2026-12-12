@@ -51,8 +51,12 @@ func securityHeaders(c *gin.Context) {
 	c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 }
 func router(pool *pgxpool.Pool, key string) http.Handler {
+	return routerWithCache(pool, key, nil)
+}
+func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.Handler {
 	a := api{pool: pool, q: db.New(pool), key: key, limit: rate.NewLimiter(1, 10)}
 	a.images = newImageCache(a.safeCachePath())
+	a.images.backend = backend
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))

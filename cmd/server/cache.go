@@ -57,23 +57,26 @@ type diskImage struct {
 	mtime int64
 }
 type imageCache struct {
-	mu         sync.Mutex
-	running    int
-	changed    chan struct{}
-	pending    map[string]bool
-	lru        list.List
-	memory     map[string]*list.Element
-	used       int
-	dir        string
-	files      []diskImage
-	diskUsed   int64
-	settings   db.SettingsRow
-	lastSweep  time.Time
-	generation uint64
-	memoryHits uint64
-	diskHits   uint64
-	misses     uint64
-	failures   uint64
+	mu          sync.Mutex
+	running     int
+	changed     chan struct{}
+	pending     map[string]bool
+	lru         list.List
+	memory      map[string]*list.Element
+	used        int
+	dir         string
+	files       []diskImage
+	diskUsed    int64
+	settings    db.SettingsRow
+	lastSweep   time.Time
+	generation  uint64
+	memoryHits  uint64
+	diskHits    uint64
+	misses      uint64
+	failures    uint64
+	backend     imageBackend
+	redisHits   uint64
+	redisErrors uint64
 }
 
 var cacheName = regexp.MustCompile(`^[0-9a-f]{64}\.webp$`)
@@ -218,8 +221,35 @@ func (cc *imageCache) get(ctx context.Context, key string, s db.SettingsRow, loa
 	cc.running++
 	cc.pending[key] = true
 	cc.mu.Unlock()
-	b, e := load()
+	var b []byte
+	var e error
+	var token string
+	var backendErr error
+	hit := "miss"
+	if cc.backend != nil {
+		b, token, backendErr = cc.backend.Get(ctx, key)
+		if len(b) > 0 && validCachedImage(b) {
+			hit = "redis"
+		} else {
+			b = nil
+		}
+	}
+	if b == nil {
+		b, e = load()
+		if e == nil && cc.backend != nil {
+			if err := cc.backend.Set(ctx, key, token, b); err != nil {
+				backendErr = err
+			}
+		}
+	}
 	cc.mu.Lock()
+	if hit == "redis" {
+		cc.redisHits++
+		cc.misses--
+	}
+	if backendErr != nil {
+		cc.redisErrors++
+	}
 	cc.running--
 	delete(cc.pending, key)
 	close(cc.changed)
@@ -230,7 +260,15 @@ func (cc *imageCache) get(ctx context.Context, key string, s db.SettingsRow, loa
 		cc.keep(key, b)
 		cc.store(name, b)
 	}
-	return b, "miss", e
+	return b, hit, e
+}
+
+func validCachedImage(b []byte) bool {
+	if len(b) < 12 || len(b) > redisImageLimit {
+		return false
+	}
+	_, err := webp.DecodeConfig(bytes.NewReader(b))
+	return err == nil && int(b[4])|int(b[5])<<8|int(b[6])<<16|int(b[7])<<24 == len(b)-8
 }
 
 // Expiry is based on generation time, independent of access frequency.
@@ -279,6 +317,11 @@ func (cc *imageCache) clear() error {
 		}
 	}
 	cc.files = remaining
+	if cc.backend != nil {
+		if err := cc.backend.Clear(context.Background()); err != nil && first == nil {
+			first = err
+		}
+	}
 	return first
 }
 
