@@ -175,6 +175,24 @@ func TestFoundation(t *testing.T) {
 	if !strings.Contains(diagnostics, `"available":true`) || strings.Contains(diagnostics, "password") {
 		t.Fatal("diagnostics contract", diagnostics)
 	}
+	var monitoring struct {
+		Database struct {
+			Type, Address, Name string
+			Maximum, Busy, Idle int
+		}
+		Cache struct {
+			Type      string
+			Connected bool
+		}
+		Queue     map[string]int
+		CheckedAt string `json:"checked_at"`
+	}
+	if err := json.Unmarshal([]byte(diagnostics), &monitoring); err != nil {
+		t.Fatal(err)
+	}
+	if monitoring.Database.Type != "PostgreSQL" || monitoring.Database.Maximum < 2 || monitoring.Database.Address == "" || monitoring.Database.Name == "" || monitoring.Cache.Type != "memory" || !monitoring.Cache.Connected || monitoring.CheckedAt == "" || monitoring.Queue == nil {
+		t.Fatal("incomplete infrastructure monitoring contract")
+	}
 	check("GET", "/live", "", 200)
 	check("GET", "/health", "", 200)
 	check("POST", api+"setup", creds(0), 409)

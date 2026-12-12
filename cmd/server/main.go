@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"comicshelf"
+	"comicshelf/internal/config"
 	"comicshelf/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
-const appVersion = "0.12.1"
+const appVersion = "0.13.0"
 const schemaVersion = 15
 const migrationLock int64 = 318704011
 
@@ -101,7 +102,22 @@ func run() error {
 	key := os.Getenv("COMICSHELF_SETUP_KEY")
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	pool, err := open(startup, os.Getenv("COMICSHELF_DATABASE_URL"), key)
+	database, err := config.DatabaseFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	databaseURL, err := database.PostgreSQLURL()
+	if err != nil {
+		return err
+	}
+	cache, err := imageBackendFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if cache != nil {
+		defer cache.Close()
+	}
+	pool, err := open(startup, databaseURL, key)
 	if err != nil {
 		return err
 	}
@@ -116,7 +132,7 @@ func run() error {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: router(pool, key), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: routerWithCache(pool, key, cache), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	slog.Info("ComicShelf", "version", appVersion, "addr", addr)

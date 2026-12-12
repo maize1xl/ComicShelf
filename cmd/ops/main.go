@@ -2,6 +2,7 @@
 package main
 
 import (
+	"comicshelf/internal/config"
 	"context"
 	"errors"
 	"flag"
@@ -202,7 +203,15 @@ func runOps(args []string) error {
 		if *output == "" {
 			return errors.New("--output required")
 		}
-		return takeBackup(ctx, os.Getenv("COMICSHELF_DATABASE_URL"), key, *bin, *output)
+		database, err := config.DatabaseFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		connection, err := database.PostgreSQLURL()
+		if err != nil {
+			return err
+		}
+		return takeBackup(ctx, connection, key, *bin, *output)
 	case "verify":
 		if *input == "" {
 			return errors.New("--input required")

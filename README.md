@@ -2,7 +2,7 @@
 
 ComicShelf 是面向个人、家庭和小型团队的自托管漫画管理与在线阅读系统。后端使用 Go，数据库使用 PostgreSQL，前端使用 Vue 3，提供漫画书架、浏览器阅读、多用户授权、个人阅读记录及可选的外部集成。
 
-**当前代码版本：v0.12.1 · 数据库结构版本：15。** 项目持续开发中，尚未达到 v1.0 稳定版验收标准。参考 Komga 的产品与架构思路独立开发，并非 Komga 分支或官方项目。
+**当前代码版本：v0.13.0 · 数据库结构版本：15。** 项目持续开发中，尚未达到 v1.0 稳定版验收标准。参考 Komga 的产品与架构思路独立开发，并非 Komga 分支或官方项目。
 
 ## 功能概览
 
@@ -50,17 +50,33 @@ git clone https://github.com/maize1xl/ComicShelf.git
 cd ComicShelf
 ```
 
+### 漫画目录映射
+
+直接在所用的 Compose 文件（`compose.yaml`、`compose.external.yaml` 或 `compose.image.yaml`；也可按需命名为 `docker-compose.yml`）中设置目录挂载，无需漫画路径环境变量：
+
+```yaml
+volumes:
+  - media_cache:/app/data
+  - type: bind
+    source: /srv/comics # 改为宿主机上已存在的漫画目录
+    target: /media
+    read_only: true
+    bind:
+      create_host_path: false
+```
+
+启动后，在页面 **资源库 → 添加目录** 中选择容器内的 `/media` 或其子目录。页面只能访问已挂载进容器的目录。需要多个宿主机目录时，可复制上述 `type: bind` 挂载项，使用不同的容器目标路径（例如 `/media/library-a`、`/media/library-b`），然后分别在页面添加。保留只读挂载；修改挂载后重新执行 `docker compose up -d`（使用其他文件名时添加对应 `-f` 参数）。
+
 ### 方式一：源码构建，使用自带 PostgreSQL
 
 在项目根目录新建 `.env`，替换示例值：
 
 ```dotenv
-COMICSHELF_DB_PASSWORD=REPLACE_WITH_RANDOM_HEX_PASSWORD
+DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
-数据库密码建议使用随机十六进制字符串，避免连接 URL 中特殊字符的转义问题。`.env` 已被 Git 忽略，不能提交真实凭据。
+数据库名和用户名默认均为 `comicshelf`，可用 `DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME` 覆盖。密码作为独立字段读取，不需要手动 URL 编码；在 Compose YAML 中直接填写时请正确引用，含 `$` 时按 Compose 规则转义。`.env` 已被 Git 忽略，不能提交真实凭据。
 
 ```bash
 docker compose up -d --build
@@ -75,28 +91,38 @@ docker compose logs --tail=100 comicshelf
 提前创建空数据库和专用账号，赋予连接、建表及后续迁移所需权限。在 `.env` 中配置：
 
 ```dotenv
-COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
+DB_TYPE=postgresql
+DB_POSTGRESQL_HOST=db.example.com
+DB_POSTGRESQL_PORT=5432
+DB_POSTGRESQL_DATABASE=comicshelf
+DB_POSTGRESQL_USERNAME=comicshelf
+DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
 ```bash
 docker compose -f compose.external.yaml up -d --build
 ```
 
-应用启动时自动执行数据库迁移，不需要手动执行 SQL。生产数据库应按实际证书配置选择 SSL 模式；仅在受控网络且明确不启用数据库 TLS 时使用 `sslmode=disable`。
+应用启动时自动执行数据库迁移，不需要手动执行 SQL。分项配置默认沿用 pgx 的 `prefer` TLS 模式；需要强制 TLS/证书验证时，可在应用进程环境（Docker 中为 `environment`）设置标准 `PGSSLMODE=verify-full` 并挂载证书，或继续使用带 TLS 选项的旧连接 URL（此时不同时设置新 DB 参数）。生产环境应按实际证书配置选择验证方式。
+
+本版数据库仍为 PostgreSQL。MySQL 支持安排在独立兼容版本，当前设置 `DB_TYPE=mysql` 会明确拒绝启动；不会自动迁移或改写现有 PostgreSQL 数据。
 
 ### 方式三：拉取 Docker Hub 镜像，连接外部 PostgreSQL
 
-仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。`maize1xl/comicshelf:0.12.1` 和 `maize1xl/comicshelf:latest` 已发布到 Docker Hub，支持 Linux AMD64 和 ARM64。
+仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。镜像支持 Linux AMD64 和 ARM64；标签可用状态以 [GitHub Releases](https://github.com/maize1xl/ComicShelf/releases) 和 Docker Hub 为准。以下新数据库参数与 Redis 配置需使用 **v0.13.0 或更新版本**，旧版镜像不识别这些参数。
 
-在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.12.1`，同时配置外部数据库、初始化密钥和漫画目录：
+在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.13.0`，同时配置外部数据库和初始化密钥；漫画目录直接在 `compose.image.yaml` 中映射：
 
 ```dotenv
-COMICSHELF_IMAGE=maize1xl/comicshelf:0.12.1
-COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
+COMICSHELF_IMAGE=maize1xl/comicshelf:0.13.0
+DB_TYPE=postgresql
+DB_POSTGRESQL_HOST=db.example.com
+DB_POSTGRESQL_PORT=5432
+DB_POSTGRESQL_DATABASE=comicshelf
+DB_POSTGRESQL_USERNAME=comicshelf
+DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
 ```bash
@@ -109,7 +135,7 @@ docker compose -f compose.image.yaml logs --tail=100 comicshelf
 也可先单独拉取镜像：
 
 ```bash
-docker pull maize1xl/comicshelf:0.12.1
+docker pull maize1xl/comicshelf:0.13.0
 ```
 
 镜像标签列表：[Docker Hub · maize1xl/comicshelf](https://hub.docker.com/r/maize1xl/comicshelf/tags)。镜像仍需 PostgreSQL 和漫画目录等运行配置，完整启动请使用上面的 Compose 方式。
@@ -162,7 +188,12 @@ npm ci --prefix cmd/media --include=optional
 go build -tags nomsgpack -trimpath -o bin/comicshelf ./cmd/server
 go build -trimpath -o bin/comicshelf-ops ./cmd/ops
 
-export COMICSHELF_DATABASE_URL='postgres://comicshelf:URL_ENCODED_PASSWORD@127.0.0.1:5432/comicshelf?sslmode=disable'
+export DB_TYPE=postgresql
+export DB_POSTGRESQL_HOST=127.0.0.1
+export DB_POSTGRESQL_PORT=5432
+export DB_POSTGRESQL_DATABASE=comicshelf
+export DB_POSTGRESQL_USERNAME=comicshelf
+export DB_POSTGRESQL_PASSWORD='REPLACE_WITH_DATABASE_PASSWORD'
 export COMICSHELF_SETUP_KEY='REPLACE_WITH_RANDOM_SETUP_KEY'
 export COMICSHELF_ADDR='127.0.0.1:8080'
 ./bin/comicshelf
@@ -174,7 +205,12 @@ Windows PowerShell 使用 `.exe` 输出和 `$env:` 设置环境变量，例如�
 
 ```powershell
 go build -tags nomsgpack -o bin/comicshelf.exe ./cmd/server
-$env:COMICSHELF_DATABASE_URL = 'postgres://comicshelf:URL_ENCODED_PASSWORD@127.0.0.1:5432/comicshelf?sslmode=disable'
+$env:DB_TYPE = 'postgresql'
+$env:DB_POSTGRESQL_HOST = '127.0.0.1'
+$env:DB_POSTGRESQL_PORT = '5432'
+$env:DB_POSTGRESQL_DATABASE = 'comicshelf'
+$env:DB_POSTGRESQL_USERNAME = 'comicshelf'
+$env:DB_POSTGRESQL_PASSWORD = 'REPLACE_WITH_DATABASE_PASSWORD'
 $env:COMICSHELF_SETUP_KEY = 'REPLACE_WITH_RANDOM_SETUP_KEY'
 .\bin\comicshelf.exe
 ```
@@ -185,12 +221,33 @@ $env:COMICSHELF_SETUP_KEY = 'REPLACE_WITH_RANDOM_SETUP_KEY'
 
 | 环境变量                     | 用途                                               |
 | ---------------------------- | -------------------------------------------------- |
-| `COMICSHELF_DATABASE_URL`    | 必填，PostgreSQL 连接 URL，密码特殊字符需 URL 编码 |
+| `DB_TYPE` | 数据库类型，默认 `postgresql` |
+| `DB_POSTGRESQL_HOST` | PostgreSQL 主机名/IP，默认 `localhost` |
+| `DB_POSTGRESQL_PORT` | PostgreSQL 端口，默认 `5432` |
+| `DB_POSTGRESQL_DATABASE` | 数据库名，默认 `comicshelf` |
+| `DB_POSTGRESQL_USERNAME` | 用户名，默认 `comicshelf` |
+| `DB_POSTGRESQL_PASSWORD` | 数据库密码，必填，不需要 URL 编码 |
+| `CACHE_BACKEND_TYPE` | `memory`（默认）或 `redis` |
+| `CACHE_BACKEND_URL` | Redis 模式必填，例如 `redis://:YOUR_PASSWORD@redis:6379/1`，也支持 `rediss://` TLS |
+| `COMICSHELF_DATABASE_URL` | 旧部署兼容项，仅未配置新 DB 参数时使用；可保留原连接串与 TLS 选项 |
 | `COMICSHELF_SETUP_KEY`       | 未初始化时必填，至少 16 字节                       |
 | `COMICSHELF_ADDR`            | 源码运行默认 `127.0.0.1:8080`；容器内为 `:8080`    |
 | `COMICSHELF_TRUSTED_PROXIES` | 可选，受信任反向代理 IP 列表                       |
 
-站点名称、外观、缓存、权限、OIDC、API/MCP 和 PT 等日常设置通过页面保存到 PostgreSQL，不需要维护额外 YAML。当前不依赖 Redis。
+站点名称、外观、缓存容量、权限、OIDC、API/MCP 和 PT 等日常设置通过页面保存。数据库连接和缓存后端属于启动配置，修改后需重建容器；新 DB 参数优先于旧连接 URL，避免不同来源的账号或密码混用。
+
+### 可选 Redis 缓存
+
+默认 `CACHE_BACKEND_TYPE=memory`，不需要 Redis。使用外部 Redis 时，在 `.env` 或 Compose 的 `environment` 中配置：
+
+```dotenv
+CACHE_BACKEND_TYPE=redis
+CACHE_BACKEND_URL=redis://:YOUR_PASSWORD@redis:6379/1
+```
+
+`redis` 主机名需要能在应用所在的 Docker 网络解析；Redis URL 内的密码特殊字符需 URL 编码。Redis 作为共享图片缓存层，保留本机内存和磁盘缓存，鉴权仍由应用完成。连接失败时短超时回退并暂停重试 30 秒，不阻断阅读。Redis 图片条目最多 8 MiB、保留 24 小时，较大的图片走本机缓存；Redis 实例的总容量与淘汰策略由 Redis 管理员配置。
+
+管理员可在运行诊断查看数据库连接池、缓存后端、命中率、Redis 状态与内存、扫描队列和媒体引擎；可手动刷新或开启每 30 秒自动刷新。Redis 实例指标与本应用指标分别标明，页面不显示密码。清理缓存只使 ComicShelf 缓存失效，不执行 `FLUSHDB`，旧 Redis 条目由 TTL 回收。
 
 ## 升级与运维
 
@@ -211,7 +268,7 @@ curl -f http://127.0.0.1:8080/health
 
 ```bash
 export COMICSHELF_BACKUP_KEY='REPLACE_WITH_64_HEX_CHARACTERS'
-# 使用已经配置的 COMICSHELF_DATABASE_URL，输出文件必须尚不存在。
+# 使用已经配置的 DB_TYPE / DB_POSTGRESQL_*（或兼容的旧连接 URL），输出文件必须尚不存在。
 ./bin/comicshelf-ops backup --output ./comicshelf-backup.enc --pg-bin /usr/lib/postgresql/17/bin
 ./bin/comicshelf-ops verify --input ./comicshelf-backup.enc
 
@@ -233,7 +290,7 @@ go test ./...
 go vet ./...
 ```
 
-设置 `COMICSHELF_TEST_URL` 可运行 PostgreSQL 集成测试，测试会创建、删除独立 schema。**使用专用测试数据库及具备创建 schema 权限的账号，不要指向生产数据库。** 未设置时数据库集成用例会跳过。
+设置 `COMICSHELF_TEST_URL` 可运行 PostgreSQL 集成测试，测试会创建、删除独立 schema。**使用专用测试数据库及具备创建 schema 权限的账号，不要指向生产数据库。** 未设置时数据库集成用例会跳过。`COMICSHELF_TEST_REDIS_URL` 用于独立、可丢弃的 Redis 测试库；测试会写入缓存并切换 ComicShelf 缓存代次，不要指向正在使用的 Redis 逻辑库。CI 会创建 PostgreSQL 和 Redis 服务运行两类集成测试。
 
 [GitHub Actions 工作流](.github/workflows/docker.yml) 在推送 `main` 或提交 PR 时执行测试和双架构镜像构建，默认不推送 Docker Hub。发布步骤：
 
@@ -246,7 +303,7 @@ go vet ./...
 
 `main` 通过分支保护管理：修改走 Pull Request，合并前需通过 `test` 和 `image` 检查并与最新主分支保持同步，解决所有评审讨论；禁止强推和删除，管理员同样遵守。单人维护不强制额外审批。
 
-v0.12.1 已通过云端前端构建、PostgreSQL 集成测试、Go 测试与 vet，以及双架构镜像构建和 Docker Hub 推送，见[成功发布记录](https://github.com/maize1xl/ComicShelf/actions/runs/48995427538)。已通过匿名 Registry 请求确认 `0.12.1` 和 `latest` 均包含 AMD64/ARM64，且指向相同镜像清单。
+v0.12.1 已通过云端前端构建、PostgreSQL 集成测试、Go 测试与 vet，以及双架构镜像构建和 Docker Hub 推送，见[成功发布记录](https://github.com/maize1xl/ComicShelf/actions/runs/48995427538)。该次发布后已通过匿名 Registry 请求确认 `0.12.1` 和当时的 `latest` 均包含 AMD64/ARM64，且指向相同镜像清单。后续发布状态请查看 Releases 与 Actions 记录。
 
 本机没有 Docker，尚未完成容器启动和健康检查验收；镜像构建成功不等于完整部署验收。真实 OIDC 服务商、第三方 OPDS 客户端和 PT 跨机器自动入库仍需按部署环境验证。
 

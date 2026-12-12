@@ -137,7 +137,7 @@ ComicShelf 是面向个人、家庭和小型团队的自托管漫画管理与阅
 
 原生 Windows 从项目根目录运行 `bin/comicshelf.exe`，保留 `cmd/media` 及其 Node 依赖。通过进程环境提供 `COMICSHELF_DATABASE_URL`；新空库首次启动才需要至少16字节的 `COMICSHELF_SETUP_KEY`，已有初始化记录不会重新进入向导。`comicshelf --version` 查看版本，`comicshelf --healthcheck` 检查本机就绪状态。`/live` 仅表示进程存活，`/health` 包含数据库连接检查；管理员“概览与任务 → 运行诊断”另检查媒体依赖并实际生成一张微型WebP。诊断中的Go堆内存不含媒体子进程。
 
-Docker自带数据库采用 `docker compose up -d --build`，外部数据库采用 `docker compose -f compose.external.yaml up -d --build`。前者需配置 `COMICSHELF_DB_PASSWORD`，后者需配置完整 `COMICSHELF_DATABASE_URL`；两者都必须配置已存在的 `COMICSHELF_MEDIA_PATH`，只读挂载为 `/media`，不会自动创建不存在的源目录。数据库卷与缓存卷独立保存，应用使用非root、只读根文件系统及临时目录，应用日志限制10MiB×3，退出宽限45秒。已有Windows资源路径迁移到容器前须核对并调整数据库中的根目录映射，不能直接假定原盘符可用。本轮无Docker环境，配置已检查，镜像构建和容器运行未验收。
+Docker自带数据库采用 `docker compose up -d --build`，外部数据库采用 `docker compose -f compose.external.yaml up -d --build`。前者通过 `DB_POSTGRESQL_PASSWORD` 配置数据库密码，后者使用 `DB_TYPE` 和 `DB_POSTGRESQL_*` 分项参数；漫画目录直接在 Compose 文件的 bind 挂载 `source` 中填写宿主机已存在的路径，只读挂载为 `/media`，再通过页面目录选择器添加 `/media` 或其子目录；不再使用漫画路径环境变量，不会自动创建不存在的源目录。数据库卷与缓存卷独立保存，应用使用非root、只读根文件系统及临时目录，应用日志限制10MiB×3，退出宽限45秒。已有Windows资源路径迁移到容器前须核对并调整数据库中的根目录映射，不能直接假定原盘符可用。本轮无Docker环境，配置已检查，镜像构建和容器运行未验收。
 
 反向代理终止HTTPS时，通过 `COMICSHELF_TRUSTED_PROXIES` 配置逗号分隔的精确代理IP（不接受CIDR）。只有真实连接来源匹配且 `X-Forwarded-Proto` 严格为 `https` 才设置Secure Cookie并认可代理TLS；代理必须覆盖该请求头并限制直接访问应用端口。该设置不改写Gin的ClientIP，也不放宽MCP Host限制；MCP代理上游Host仍使用 `127.0.0.1:8080` 或 `localhost:8080`。默认不信任转发TLS头。本轮未验收公网代理或子路径部署，不能将设计目标视作已验证支持。
 
@@ -252,7 +252,11 @@ comicshelf-ops restore --input FILE --confirm-empty --pg-bin PG_CLIENT_DIRECTORY
 | v0.9.0 | 可选 PT 与扩展生态。关闭后无新站点请求和 PT 调度，不干预下载器已有任务 |
 | v0.10.0 | 性能与格式扩展，可选 Redis、OPDS、缓存与读取优化 |
 | v0.11.0 | 运维、备份恢复及部署。验证版本升级和空环境恢复 |
+| v0.13.0 | 分项 PostgreSQL 连接参数、Compose直接挂载目录、默认内存/可选Redis图片缓存、管理员数据库与缓存及服务监控 |
+| 后续待排期 | MySQL兼容：独立驱动与迁移、业务SQL/事务锁/JSON/扫描入库适配、备份恢复和双数据库回归。用户已明确当前不做，不自动迁移已有PostgreSQL数据 |
 | v1.0.0 | 全链路回归、部署与升级验证、原始文件完整性对照，达到发布条件后单独决定发布 |
+
+v0.13.0启动配置采用 `DB_TYPE=postgresql`、`DB_POSTGRESQL_HOST`、`DB_POSTGRESQL_PORT`、`DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME`、`DB_POSTGRESQL_PASSWORD`；默认库名/用户名为comicshelf。旧连接URL仅在未设置新参数时兼容。缓存默认 `CACHE_BACKEND_TYPE=memory`，Redis模式通过 `CACHE_BACKEND_TYPE=redis` 和 `CACHE_BACKEND_URL` 指定，连接失败短超时回退并退避30秒；不缓存权限判断，不以Redis作为阅读必需依赖。Redis条目上限8MiB、TTL24小时，清理使用epoch失效保护并发渲染，不清空其他应用键。监控只对系统管理员开放，展示真实连接池、内存、缓存命中、Redis实例与所选逻辑库指标、扫描队列和媒体引擎，凭据不输出；支持手动及可暂停的30秒刷新。
 
 ### 样本基线与验收口径
 
