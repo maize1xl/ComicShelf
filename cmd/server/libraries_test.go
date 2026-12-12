@@ -50,7 +50,7 @@ func testLibraries(t *testing.T, check func(string, string, string, int) *httpte
 		deadline := time.Now().Add(5 * time.Second)
 		for {
 			r := get()
-			if r.Status != "running" {
+			if r.Status != "running" && r.Status != "queued" {
 				if r.Status != want || r.Total != 1 {
 					t.Fatal(r, want)
 				}

@@ -69,6 +69,8 @@ func (a api) allowObject(c *gin.Context, kind, id string) bool {
 		query = `SELECT EXISTS(SELECT FROM shelf_series WHERE id=$1::uuid AND ` + scopeSQL(c, "root_id") + `)`
 	case "source":
 		query = `SELECT EXISTS(SELECT FROM sources WHERE id=$1::uuid AND ` + scopeSQL(c, "root_id") + `)`
+	case "task":
+		query = `SELECT EXISTS(SELECT FROM scan_tasks WHERE id=$1::uuid AND ` + scopeSQL(c, "root_id") + `)`
 	case "book":
 		query = `SELECT EXISTS(SELECT FROM shelf_books b JOIN shelf_editions e ON e.id=b.edition_id JOIN shelf_series t ON t.id=e.series_id WHERE b.id=$1::uuid AND ` + scopeSQL(c, "t.root_id") + `)`
 	default:
@@ -95,15 +97,23 @@ func (a api) authorize(c *gin.Context) {
 		fail(c, 403, "需要系统管理员权限")
 		return
 	}
-	manage := strings.HasPrefix(path, "/libraries/") || strings.HasPrefix(path, "/shelf/") && write || strings.HasPrefix(path, "/sources/") && write
+	manage := path == "/management" || strings.HasPrefix(path, "/tasks") || strings.HasPrefix(path, "/schedules") || strings.HasPrefix(path, "/libraries/") || strings.HasPrefix(path, "/shelf/") && write || strings.HasPrefix(path, "/sources/") && write
 	if manage && role == "reader" {
 		fail(c, 403, "需要资源管理权限")
+		return
+	}
+	id := c.Param("id")
+	if strings.HasPrefix(path, "/tasks/:") {
+		a.allowObject(c, "task", id)
+		return
+	}
+	if strings.HasPrefix(path, "/schedules/:") {
+		a.allowObject(c, "root", id)
 		return
 	}
 	if role == "admin" {
 		return
 	}
-	id := c.Param("id")
 	switch {
 	case strings.HasPrefix(path, "/sources/"):
 		a.allowObject(c, "source", id)

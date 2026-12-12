@@ -126,6 +126,33 @@ type ReadingProgress struct {
 	State        string             `json:"state"`
 }
 
+type ScanSchedule struct {
+	RootID          pgtype.UUID        `json:"root_id"`
+	Enabled         bool               `json:"enabled"`
+	IntervalMinutes int32              `json:"interval_minutes"`
+	NextRunAt       pgtype.Timestamptz `json:"next_run_at"`
+	LastEnqueuedAt  pgtype.Timestamptz `json:"last_enqueued_at"`
+	Revision        int64              `json:"revision"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ScanTask struct {
+	ID              pgtype.UUID        `json:"id"`
+	RootID          pgtype.UUID        `json:"root_id"`
+	Trigger         string             `json:"trigger"`
+	RequestedBy     pgtype.UUID        `json:"requested_by"`
+	State           string             `json:"state"`
+	Attempt         int32              `json:"attempt"`
+	LeaseToken      pgtype.UUID        `json:"lease_token"`
+	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
+	CancelRequested bool               `json:"cancel_requested"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	StartedAt       pgtype.Timestamptz `json:"started_at"`
+	FinishedAt      pgtype.Timestamptz `json:"finished_at"`
+	Note            string             `json:"note"`
+	Result          []byte             `json:"result"`
+}
+
 type SecurityEvent struct {
 	ID        int64              `json:"id"`
 	Actor     pgtype.UUID        `json:"actor"`

@@ -11,7 +11,18 @@ const entries = ref<
     }[]
   >([]),
   error = ref("");
+const kind = ref(""),
+  before = ref(0),
+  busy = ref(false);
 const actions: Record<string, string> = {
+  "task.enqueue": "创建扫描任务",
+  "task.start": "开始扫描任务",
+  "task.cancel": "请求取消任务",
+  "task.cancelled": "任务已取消",
+  "task.failed": "任务失败",
+  "task.succeeded": "任务完成",
+  "task.recover": "恢复中断任务",
+  "schedule.update": "修改计划扫描",
   "login.local": "本地登录",
   "login.oidc": "单点登录",
   "user.create": "创建用户",
@@ -24,11 +35,17 @@ const actions: Record<string, string> = {
   "user.oidc_create": "单点登录创建用户",
 };
 async function load() {
+  if (busy.value) return;
+  busy.value = true;
   try {
-    entries.value = await request("security/events");
+    entries.value = await request(
+      `security/events?kind=${kind.value}&before=${before.value}`,
+    );
     error.value = "";
   } catch (e) {
     error.value = e instanceof Error ? e.message : "加载失败";
+  } finally {
+    busy.value = false;
   }
 }
 onMounted(load);
@@ -36,8 +53,42 @@ onMounted(load);
 <template>
   <div>
     <h1>安全审计</h1>
-    <p>最近100条账号、授权与认证操作。记录不包含密码、令牌或客户端密钥。</p>
-    <button @click="load">刷新记录</button>
+    <p>
+      账号、授权、认证及扫描任务审计，每批100条。记录不包含密码、令牌或客户端密钥。
+    </p>
+    <label
+      >审计类型<select
+        aria-label="审计类型"
+        v-model="kind"
+        :disabled="busy"
+        @change="
+          before = 0;
+          load();
+        "
+      >
+        <option value="">全部记录</option>
+        <option value="accounts">账号与认证</option>
+        <option value="tasks">任务与计划</option>
+      </select></label
+    >
+    <button
+      :disabled="busy"
+      @click="
+        before = 0;
+        load();
+      "
+    >
+      刷新最新记录
+    </button>
+    <button
+      :disabled="busy || entries.length < 100"
+      @click="
+        before = entries[entries.length - 1]!.id;
+        load();
+      "
+    >
+      更早记录
+    </button>
     <p v-if="error" role="alert">{{ error }}</p>
     <article v-for="e in entries" :key="e.id" class="audit-row">
       <strong>{{ actions[e.action] || e.action }}</strong>

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -41,7 +42,13 @@ func (a api) accounts(g *gin.RouterGroup) {
 	g.POST("/users", a.createUser)
 	g.PUT("/users/:id", a.updateUser)
 	g.GET("/security/events", func(c *gin.Context) {
-		rows, e := a.pool.Query(c.Request.Context(), `SELECT s.id,s.action,s.target,s.created_at,coalesce(u.username,'系统') AS actor FROM security_events s LEFT JOIN users u ON u.id=s.actor ORDER BY s.id DESC LIMIT 100`)
+		before, err := strconv.ParseInt(c.DefaultQuery("before", "0"), 10, 64)
+		kind := c.Query("kind")
+		if err != nil || before < 0 || (kind != "" && kind != "tasks" && kind != "accounts") {
+			fail(c, 400, "审计筛选条件无效")
+			return
+		}
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT s.id,s.action,s.target,s.created_at,coalesce(u.username,'系统') AS actor FROM security_events s LEFT JOIN users u ON u.id=s.actor WHERE ($1::bigint=0 OR s.id<$1) AND ($2='' OR ($2='tasks')=(s.action LIKE 'task.%' OR s.action LIKE 'schedule.%')) ORDER BY s.id DESC LIMIT 100`, before, kind)
 		if failed(c, e) {
 			return
 		}

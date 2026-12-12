@@ -1,0 +1,378 @@
+package main
+
+import (
+	"comicshelf/internal/db"
+	"context"
+	"errors"
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"log/slog"
+	"strconv"
+	"time"
+)
+
+// All queue mutations take the same short transaction lock. Work never runs under it.
+func taskLock(ctx context.Context, tx pgx.Tx) error {
+	_, e := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(318704070)`)
+	return e
+}
+func enqueueTask(ctx context.Context, tx pgx.Tx, root, trigger string, actor pgtype.UUID) (string, bool, error) {
+	var id string
+	e := tx.QueryRow(ctx, `INSERT INTO scan_tasks(root_id,trigger,requested_by) VALUES($1::uuid,$2,$3) ON CONFLICT(root_id) WHERE state IN ('queued','running') DO NOTHING RETURNING id::text`, root, trigger, actor).Scan(&id)
+	if errors.Is(e, pgx.ErrNoRows) {
+		e = tx.QueryRow(ctx, `SELECT id::text FROM scan_tasks WHERE root_id=$1::uuid AND state IN ('queued','running')`, root).Scan(&id)
+		// The previous worker may have committed its result between INSERT and SELECT.
+		// The queue lock prevents any new claimant, so retrying can only insert once.
+		if errors.Is(e, pgx.ErrNoRows) {
+			return enqueueTask(ctx, tx, root, trigger, actor)
+		}
+		return id, false, e
+	}
+	if e == nil {
+		e = audit(ctx, tx, actor, "task.enqueue", id)
+	}
+	return id, true, e
+}
+func (a api) enqueueScan(c *gin.Context) {
+	if !a.allowObject(c, "root", c.Param("id")) {
+		return
+	}
+	ctx := c.Request.Context()
+	tx, e := a.pool.Begin(ctx)
+	if failed(c, e) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	if failed(c, taskLock(ctx, tx)) {
+		return
+	}
+	id, created, e := enqueueTask(ctx, tx, c.Param("id"), "manual", c.MustGet("admin").(db.AdminRow).ID)
+	if failed(c, e) {
+		return
+	}
+	var state string
+	e = tx.QueryRow(ctx, `SELECT state FROM scan_tasks WHERE id=$1::uuid`, id).Scan(&state)
+	if failed(c, e) || failed(c, tx.Commit(ctx)) {
+		return
+	}
+	c.JSON(202, gin.H{"task_id": id, "status": state, "created": created})
+}
+func (a api) cancelTask(c *gin.Context, byRoot bool) {
+	ctx := c.Request.Context()
+	tx, e := a.pool.Begin(ctx)
+	if failed(c, e) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	if failed(c, taskLock(ctx, tx)) {
+		return
+	}
+	column := "id"
+	if byRoot {
+		column = "root_id"
+	}
+	var id, state string
+	e = tx.QueryRow(ctx, `SELECT id::text,state FROM scan_tasks WHERE `+column+`=$1::uuid AND state IN ('queued','running') FOR UPDATE`, c.Param("id")).Scan(&id, &state)
+	if errors.Is(e, pgx.ErrNoRows) {
+		fail(c, 409, "任务已结束，刷新后查看结果")
+		return
+	}
+	if failed(c, e) {
+		return
+	}
+	_, e = tx.Exec(ctx, `UPDATE scan_tasks SET cancel_requested=true,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,finished_at=CASE WHEN state='queued' THEN now() ELSE finished_at END,note='已请求取消，原索引保留' WHERE id=$1::uuid`, id)
+	if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "task.cancel", id)) || failed(c, tx.Commit(ctx)) {
+		return
+	}
+	c.Status(202)
+}
+func (a api) tasks(g *gin.RouterGroup) {
+	g.GET("/management", a.management)
+	g.GET("/tasks", a.listTasks)
+	// A short SSE response reconnects periodically, rechecking session and scope on every connection.
+	g.GET("/tasks/events", func(c *gin.Context) {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("X-Accel-Buffering", "no")
+		fmt.Fprint(c.Writer, "retry: 5000\nevent: refresh\ndata: {}\n\n")
+		c.Writer.Flush()
+	})
+	g.POST("/tasks/:id/cancel", func(c *gin.Context) { a.cancelTask(c, false) })
+	g.POST("/tasks/:id/retry", func(c *gin.Context) {
+		ctx := c.Request.Context()
+		tx, e := a.pool.Begin(ctx)
+		if failed(c, e) {
+			return
+		}
+		defer tx.Rollback(ctx)
+		if failed(c, taskLock(ctx, tx)) {
+			return
+		}
+		var root string
+		e = tx.QueryRow(ctx, `SELECT root_id::text FROM scan_tasks WHERE id=$1::uuid AND state IN ('failed','cancelled')`, c.Param("id")).Scan(&root)
+		if errors.Is(e, pgx.ErrNoRows) {
+			fail(c, 409, "仅失败或取消的任务可以重试")
+			return
+		}
+		if failed(c, e) {
+			return
+		}
+		id, created, e := enqueueTask(ctx, tx, root, "retry", c.MustGet("admin").(db.AdminRow).ID)
+		if failed(c, e) || failed(c, tx.Commit(ctx)) {
+			return
+		}
+		c.JSON(202, gin.H{"task_id": id, "created": created})
+	})
+	g.GET("/schedules", a.listSchedules)
+	g.PUT("/schedules/:id", a.saveSchedule)
+}
+func (a api) listTasks(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	if page > 100000 {
+		page = 100000
+	}
+	state := c.Query("state")
+	if state != "" && state != "queued" && state != "running" && state != "succeeded" && state != "failed" && state != "cancelled" {
+		fail(c, 400, "任务状态无效")
+		return
+	}
+	root := c.Query("root")
+	if root != "" && !validUUID(root) {
+		fail(c, 400, "资源库编号无效")
+		return
+	}
+	where := scopeSQL(c, "t.root_id") + ` AND ($1='' OR t.state=$1) AND ($2='' OR t.root_id::text=$2)`
+	var total int
+	e := a.pool.QueryRow(c.Request.Context(), `SELECT count(*) FROM scan_tasks t WHERE `+where, state, root).Scan(&total)
+	if failed(c, e) {
+		return
+	}
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT t.id::text,t.root_id::text,l.name,r.root_path AS path,t.trigger,t.state,t.attempt,t.cancel_requested,t.created_at,t.started_at,t.finished_at,t.lease_until,t.note,t.result FROM scan_tasks t JOIN library_roots r ON r.id=t.root_id JOIN libraries l ON l.id=r.library_id WHERE `+where+` ORDER BY t.created_at DESC,t.id DESC LIMIT 30 OFFSET $3`, state, root, (page-1)*30)
+	if failed(c, e) {
+		return
+	}
+	items, e := pgx.CollectRows(rows, pgx.RowToMap)
+	if !failed(c, e) {
+		c.JSON(200, gin.H{"items": items, "total": total, "page": page})
+	}
+}
+func (a api) management(c *gin.Context) {
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text,l.name,r.root_path AS path,r.status,r.scan_note,r.scanned_at,count(s.id) FILTER(WHERE NOT s.missing) AS sources,count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,count(s.id) FILTER(WHERE s.missing) AS missing,coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY r.id,l.name ORDER BY l.name,r.root_path`)
+	if failed(c, e) {
+		return
+	}
+	roots, e := pgx.CollectRows(rows, pgx.RowToMap)
+	if failed(c, e) {
+		return
+	}
+	rows, e = a.pool.Query(c.Request.Context(), `SELECT state,count(*) AS count FROM scan_tasks WHERE `+scopeSQL(c, "root_id")+` GROUP BY state`)
+	if failed(c, e) {
+		return
+	}
+	counts, e := pgx.CollectRows(rows, pgx.RowToMap)
+	if !failed(c, e) {
+		c.JSON(200, gin.H{"roots": roots, "tasks": counts})
+	}
+}
+func (a api) listSchedules(c *gin.Context) {
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
+	if failed(c, e) {
+		return
+	}
+	items, e := pgx.CollectRows(rows, pgx.RowToMap)
+	if !failed(c, e) {
+		c.JSON(200, items)
+	}
+}
+func (a api) saveSchedule(c *gin.Context) {
+	var in struct {
+		Enabled  bool  `json:"enabled"`
+		Minutes  int   `json:"interval_minutes"`
+		Revision int64 `json:"revision"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.Minutes < 15 || in.Minutes > 10080 || in.Revision < 0 {
+		fail(c, 400, "扫描周期需为15至10080分钟")
+		return
+	}
+	ctx := c.Request.Context()
+	tx, e := a.pool.Begin(ctx)
+	if failed(c, e) {
+		return
+	}
+	defer tx.Rollback(ctx)
+	if failed(c, taskLock(ctx, tx)) {
+		return
+	}
+	_, e = tx.Exec(ctx, `INSERT INTO scan_schedules(root_id) VALUES($1::uuid) ON CONFLICT DO NOTHING`, c.Param("id"))
+	if failed(c, e) {
+		return
+	}
+	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),next_run_at=CASE WHEN $2 THEN now()+make_interval(mins=>$3) ELSE NULL END WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision)
+	if failed(c, e) {
+		return
+	}
+	if tag.RowsAffected() != 1 {
+		fail(c, 409, "计划已被修改，请刷新后重试")
+		return
+	}
+	if failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "schedule.update", c.Param("id"))) || failed(c, tx.Commit(ctx)) {
+		return
+	}
+	c.Status(204)
+}
+
+type scanClaim struct {
+	ID, Token, Path string
+	Root            pgtype.UUID
+}
+
+// Recovery revokes the root fencing token before any replacement can start.
+func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
+	tx, e := a.pool.Begin(ctx)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback(ctx)
+	if e = taskLock(ctx, tx); e != nil {
+		return nil, e
+	}
+	locked, e := tx.Query(ctx, `SELECT id FROM scan_tasks WHERE state='running' AND lease_until<now() FOR UPDATE`)
+	if e != nil {
+		return nil, e
+	}
+	for locked.Next() {
+	}
+	e = locked.Err()
+	locked.Close()
+	if e != nil {
+		return nil, e
+	}
+	_, e = tx.Exec(ctx, `UPDATE library_roots r SET scan_id=NULL,status='failed',scan_note='扫描进程中断，任务等待恢复' FROM scan_tasks t WHERE r.id=t.root_id AND r.scan_id=t.lease_token AND t.state='running' AND t.lease_until<now()`)
+	if e != nil {
+		return nil, e
+	}
+	_, e = tx.Exec(ctx, `WITH recovered AS (UPDATE scan_tasks SET state=CASE WHEN cancel_requested THEN 'cancelled' WHEN attempt>=3 THEN 'failed' ELSE 'queued' END,finished_at=CASE WHEN cancel_requested OR attempt>=3 THEN now() ELSE NULL END,lease_token=NULL,lease_until=NULL,note=CASE WHEN cancel_requested THEN '中断后已取消' WHEN attempt>=3 THEN '连续中断3次，请检查目录后手动重试' ELSE '进程中断，自动重新排队' END WHERE state='running' AND lease_until<now() RETURNING id) INSERT INTO security_events(action,target) SELECT 'task.recover',id::text FROM recovered`)
+	if e != nil {
+		return nil, e
+	}
+	rows, e := tx.Query(ctx, `SELECT root_id::text FROM scan_schedules WHERE enabled AND next_run_at<=now() ORDER BY next_run_at LIMIT 100 FOR UPDATE`)
+	if e != nil {
+		return nil, e
+	}
+	roots, e := pgx.CollectRows(rows, pgx.RowTo[string])
+	if e != nil {
+		return nil, e
+	}
+	for _, root := range roots {
+		_, _, e = enqueueTask(ctx, tx, root, "schedule", pgtype.UUID{})
+		if e != nil {
+			return nil, e
+		}
+		_, e = tx.Exec(ctx, `UPDATE scan_schedules SET next_run_at=now()+make_interval(mins=>interval_minutes),last_enqueued_at=now() WHERE root_id=$1::uuid`, root)
+		if e != nil {
+			return nil, e
+		}
+	}
+	var running bool
+	if e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM scan_tasks WHERE state='running')`).Scan(&running); e != nil {
+		return nil, e
+	}
+	if running {
+		return nil, tx.Commit(ctx)
+	}
+	j := &scanClaim{}
+	e = tx.QueryRow(ctx, `UPDATE scan_tasks SET state='running',attempt=attempt+1,started_at=now(),finished_at=NULL,lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',note='正在只读扫描，完成后一次性提交索引' WHERE id=(SELECT id FROM scan_tasks WHERE state='queued' ORDER BY created_at,id LIMIT 1) RETURNING id::text,root_id,lease_token::text`).Scan(&j.ID, &j.Root, &j.Token)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil, tx.Commit(ctx)
+	}
+	if e != nil {
+		return nil, e
+	}
+	e = tx.QueryRow(ctx, `UPDATE library_roots SET status='running',started_at=now(),scan_id=$2::uuid,scan_note='' WHERE id=$1 RETURNING root_path`, j.Root, j.Token).Scan(&j.Path)
+	if e != nil {
+		return nil, e
+	}
+	if e = audit(ctx, tx, pgtype.UUID{}, "task.start", j.ID); e != nil {
+		return nil, e
+	}
+	return j, tx.Commit(ctx)
+}
+func (a api) executeScan(parent context.Context, j *scanClaim) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				h, stop := context.WithTimeout(ctx, 3*time.Second)
+				var valid bool
+				e := a.pool.QueryRow(h, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() AND lease_token=$2::uuid FROM scan_tasks WHERE id=$1::uuid`, j.ID, j.Token).Scan(&valid)
+				if e != nil || !valid {
+					stop()
+					cancel()
+					return
+				}
+				_, _ = a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds' WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND lease_until>clock_timestamp()`, j.ID, j.Token)
+				stop()
+			}
+		}
+	}()
+	a.runScan(ctx, j.Root, j.Token, j.Path)
+	cancel()
+	<-done
+	finish, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	tx, e := a.pool.Begin(finish)
+	if e != nil {
+		return
+	}
+	defer tx.Rollback(finish)
+	if taskLock(finish, tx) != nil {
+		return
+	}
+	if parent.Err() != nil {
+		_, e = tx.Exec(finish, `UPDATE scan_tasks SET lease_until=now()-interval '1 second',note='服务停止，等待恢复' WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running'`, j.ID, j.Token)
+	} else {
+		_, e = tx.Exec(finish, `WITH ended AS (UPDATE scan_tasks t SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),lease_until=NULL,note=CASE WHEN cancel_requested THEN '任务已取消，原索引保留' ELSE r.scan_note END,result=jsonb_build_object('outcome',r.status) FROM library_roots r WHERE t.id=$1::uuid AND t.lease_token=$2::uuid AND t.state='running' AND r.id=t.root_id RETURNING t.id,t.state) INSERT INTO security_events(action,target) SELECT 'task.'||state,id::text FROM ended`, j.ID, j.Token)
+	}
+	if e == nil {
+		e = tx.Commit(finish)
+	}
+	if e != nil {
+		slog.Error("无法持久化任务结果")
+	}
+}
+func (a api) runTasks(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		j, e := a.claimScan(claimCtx)
+		cancel()
+		if e != nil && ctx.Err() == nil {
+			slog.Error("任务队列暂不可用")
+		}
+		if j != nil {
+			a.executeScan(ctx, j)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

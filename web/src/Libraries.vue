@@ -34,6 +34,7 @@ type Source = {
   missing: boolean;
 };
 const labels: Record<string, string> = {
+  queued: "等待扫描队列",
   new: "等待首次扫描",
   running: "扫描中…",
   cancelled: "已取消，保留上次索引",
@@ -42,10 +43,12 @@ const labels: Record<string, string> = {
   empty: "未发现来源，已保留原索引",
   failed: "扫描中断，已保留原索引，请重试",
 };
+const props = defineProps<{ initialRoot?: string }>();
+const onlyIssues = ref(!!props.initialRoot);
 const admin = useAdmin(),
   roots = ref<Library[]>([]),
   sources = ref<Source[]>([]),
-  active = ref(""),
+  active = ref(props.initialRoot || ""),
   name = ref(""),
   path = ref(""),
   error = ref(""),
@@ -53,12 +56,18 @@ const admin = useAdmin(),
   adding = ref(false),
   filter = ref(""),
   loaded = ref(false);
-const mode = ref<"series" | "covers" | "list">("series");
+const mode = ref<"series" | "covers" | "list">(
+  props.initialRoot ? "list" : "series",
+);
 const serial = ref(0);
-const running = computed(() => roots.value.some((x) => x.status === "running"));
+const running = computed(() =>
+  roots.value.some((x) => ["queued", "running"].includes(x.status)),
+);
 const visible = computed(() =>
-  sources.value.filter((s) =>
-    s.path.toLowerCase().includes(filter.value.toLowerCase()),
+  sources.value.filter(
+    (s) =>
+      s.path.toLowerCase().includes(filter.value.toLowerCase()) &&
+      (!onlyIssues.value || s.missing || !!s.issue),
   ),
 );
 let timer: number | undefined,
@@ -159,7 +168,7 @@ act(load);
     </p>
     <button
       class="mt-3"
-      v-if="r.status === 'running'"
+      v-if="['queued', 'running'].includes(r.status)"
       :disabled="busy"
       @click="
         act(async () => {
@@ -197,13 +206,26 @@ act(load);
         {{ active === r.id ? "收起明细" : "查看明细" }}</button
       ><button
         class="primary"
-        :disabled="running || busy"
+        :disabled="['queued', 'running'].includes(r.status) || busy"
         @click="act(() => scan(r.id))"
       >
-        {{ r.status === "running" ? "扫描中…" : "扫描目录" }}
+        {{
+          r.status === "queued"
+            ? "已加入队列"
+            : r.status === "running"
+              ? "扫描中…"
+              : "扫描目录"
+        }}
       </button>
     </div>
     <div v-if="active === r.id && r.status !== 'running'" class="mt-6">
+      <label v-if="mode !== 'series'" class="flex items-center gap-2"
+        ><input
+          type="checkbox"
+          v-model="onlyIssues"
+          style="width: auto"
+        />仅显示异常或缺失来源</label
+      >
       <input
         v-if="mode !== 'series'"
         v-model="filter"

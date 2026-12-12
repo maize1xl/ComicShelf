@@ -50,6 +50,10 @@ func TestFoundation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() { defer close(workerDone); (api{pool: p}).runTasks(workerCtx) }()
+	defer func() { stopWorker(); <-workerDone }()
 	h := router(p, key)
 	call := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -129,6 +133,9 @@ func TestFoundation(t *testing.T) {
 	testPersonal(t, p, check)
 	testAccess(t, p, check)
 	testOIDC(t, p)
+	stopWorker()
+	<-workerDone
+	testTasks(t, p, check)
 	check("POST", api+"setup", creds(0), 409)
 	check("GET", api+"me", "", 200)
 	body := `{"site_name":"云间书架","theme":"dark","show_status":false,"revision":1}`
@@ -152,6 +159,10 @@ func TestFoundation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer again.Close()
+	var queued int
+	if err = again.QueryRow(ctx, `SELECT count(*) FROM scan_tasks WHERE state='queued'`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatal("durable queue lost after reconnect", err, queued)
+	}
 	h = router(again, "")
 	cookie = check("POST", api+"login", creds(winner), 204).Result().Cookies()[0]
 	got := check("GET", api+"settings", "", 200).Body.String()

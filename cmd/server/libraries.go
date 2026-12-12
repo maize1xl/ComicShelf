@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"comicshelf/internal/scanner"
@@ -24,22 +23,13 @@ func (a api) libraries(g *gin.RouterGroup) {
 	g.GET("/sources/:id/pages/:page", handler)
 	g.GET("/sources/:id/parts/:part/images/:image", handler)
 	a.reader(g)
-	slot := make(chan struct{}, 1)
-	var scans sync.Map
-	g.POST("/libraries/:id/cancel", func(c *gin.Context) {
-		key := c.Param("id")
-		if cancel, ok := scans.Load(key); ok {
-			cancel.(context.CancelFunc)()
-			c.Status(202)
-			return
-		}
-		fail(c, 409, "扫描已结束或不在当前实例")
-	})
+	g.POST("/libraries/:id/cancel", func(c *gin.Context) { a.cancelTask(c, true) })
+	a.tasks(g)
 	a.catalog(g)
 	a.shelf(g)
 	g.GET("/libraries", func(c *gin.Context) {
 		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
- CASE WHEN r.status='running' AND r.started_at < now()-interval '30 minutes' THEN 'failed' ELSE r.status END AS status,
+ coalesce((SELECT state FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
  r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
  count(s.id) FILTER(WHERE s.missing) AS missing,
@@ -75,38 +65,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 			c.JSON(200, items)
 		}
 	})
-	g.POST("/libraries/:id/scan", func(c *gin.Context) {
-		var id pgtype.UUID
-		if id.Scan(c.Param("id")) != nil {
-			fail(c, 400, "资源库编号无效")
-			return
-		}
-		// A committed result can become visible just before the previous worker returns.
-		select {
-		case slot <- struct{}{}:
-		case <-c.Request.Context().Done():
-			return
-		case <-time.After(500 * time.Millisecond):
-			fail(c, 409, "已有扫描正在进行")
-			return
-		}
-		var path, token string
-		e := a.pool.QueryRow(c.Request.Context(), `UPDATE library_roots SET status='running',started_at=now(),scan_id=gen_random_uuid() WHERE id=$1 AND (status<>'running' OR started_at<now()-interval '30 minutes') RETURNING root_path,scan_id::text`, id).Scan(&path, &token)
-		if e != nil {
-			<-slot
-			if errors.Is(e, pgx.ErrNoRows) {
-				fail(c, 409, "目录不存在或正在扫描")
-			} else {
-				failed(c, e)
-			}
-			return
-		}
-		scanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		key := c.Param("id")
-		scans.Store(key, cancel)
-		go func() { defer func() { scans.Delete(key); cancel(); <-slot }(); a.runScan(scanCtx, id, token, path) }()
-		c.JSON(202, gin.H{"status": "running", "scan_id": token})
-	})
+	g.POST("/libraries/:id/scan", a.enqueueScan)
 }
 func within(parent, child string) bool {
 	rel, e := filepath.Rel(parent, child)
@@ -226,6 +185,21 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 		return e
 	}
 	defer tx.Rollback(ctx)
+	// Lock the durable task before its root. Cancel and recovery use the same order.
+	var taskID string
+	e = tx.QueryRow(ctx, `SELECT id::text FROM scan_tasks WHERE root_id=$1 AND lease_token=$2::uuid FOR UPDATE`, id, token).Scan(&taskID)
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	}
+	if taskID != "" {
+		var valid bool
+		if e = tx.QueryRow(ctx, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() FROM scan_tasks WHERE id=$1::uuid`, taskID).Scan(&valid); e != nil {
+			return e
+		}
+		if !valid {
+			return errors.New("task lease lost or cancelled")
+		}
+	}
 	if e = shelfLock(ctx, tx); e != nil {
 		return e
 	}
@@ -273,6 +247,18 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	}
 	if e = syncShelf(ctx, tx); e != nil {
 		return e
+	}
+	if taskID != "" {
+		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=jsonb_build_object('sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("task lease expired before commit")
+		}
+		if e = audit(ctx, tx, pgtype.UUID{}, "task.succeeded", taskID); e != nil {
+			return e
+		}
 	}
 	return tx.Commit(ctx)
 }

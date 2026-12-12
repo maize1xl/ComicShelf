@@ -68,7 +68,7 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 	if shelf["total"] != float64(1) {
 		t.Fatal("shelf filter")
 	}
-	for _, path := range []string{"/settings", "/history", "/users", "/security/events", "/sso", "/directories", "/libraries/" + root + "/catalog"} {
+	for _, path := range []string{"/management", "/tasks", "/tasks/events", "/schedules", "/settings", "/history", "/users", "/security/events", "/sso", "/directories", "/libraries/" + root + "/catalog"} {
 		call("GET", path, "", 403)
 	}
 	for _, path := range []string{"/books/" + hiddenBook + "/reader", "/sources/" + hiddenSource + "/cover", "/sources/" + hiddenSource + "/pages/1", "/sources/" + hiddenSource + "/parts/1", "/sources/" + hiddenSource + "/parts/1/images/1", "/shelf/" + hiddenSeries, "/shelf/" + hiddenSeries + "/cover"} {
@@ -114,6 +114,17 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 		t.Fatal("access restore")
 	}
 	newSession(librarian)
+	call("GET", "/management", "", 200)
+	call("GET", "/tasks", "", 200)
+	call("GET", "/schedules", "", 200)
+	call("PUT", "/schedules/"+hiddenRoot, `{"enabled":true,"interval_minutes":15,"revision":0}`, 404)
+	var hiddenTask string
+	must(p.QueryRow(ctx, `INSERT INTO scan_tasks(root_id,trigger,state) VALUES($1::uuid,'manual','failed') RETURNING id::text`, hiddenRoot).Scan(&hiddenTask))
+	call("POST", "/tasks/"+hiddenTask+"/retry", `{}`, 404)
+	call("POST", "/tasks/"+hiddenTask+"/cancel", `{}`, 404)
+	if strings.Contains(call("GET", "/tasks", "", 200).Body.String(), hiddenTask) {
+		t.Fatal("hidden task leaked")
+	}
 	call("GET", "/libraries/"+root+"/sources", "", 200)
 	call("GET", "/directories", "", 403)
 	call("GET", "/users", "", 403)

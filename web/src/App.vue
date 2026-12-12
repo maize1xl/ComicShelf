@@ -21,6 +21,7 @@ import Libraries from "./Libraries.vue";
 import Shelf from "./Shelf.vue";
 import Personal from "./Personal.vue";
 import Account from "./Account.vue";
+import Management from "./Management.vue";
 import Users from "./Users.vue";
 import SSO from "./SSO.vue";
 import SecurityEvents from "./SecurityEvents.vue";
@@ -46,6 +47,7 @@ import {
   SlidersHorizontal,
 } from "lucide-vue-next";
 import { useAdmin, request, ApiError, type Settings } from "./store";
+const selectedLibrary = ref("");
 const admin = useAdmin(),
   busy = ref(false),
   error = ref(""),
@@ -158,7 +160,7 @@ run(() => admin.load()).then(() => {
     >
       <span class="max-w-32 truncate">{{ admin.name }}</span
       ><LogOut :size="16" />退出</button
-    ><small v-else>v0.6.0</small>
+    ><small v-else>v0.7.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -218,15 +220,26 @@ run(() => admin.load()).then(() => {
   <Account v-else-if="admin.page === 'account'" />
   <Personal v-else-if="admin.page === 'personal'" />
   <Shelf v-else-if="admin.page === 'shelf'" />
-  <main v-else-if="draft && admin.canManage" class="panel">
+  <main
+    v-else-if="draft && admin.canManage"
+    class="panel"
+    :class="{ 'operations-panel': admin.page === 'management' }"
+  >
     <aside>
       <button @click="admin.page = 'shelf'">← 返回漫画书架</button>
       <small class="chapter">管理中心</small>
       <nav class="flex flex-wrap md:flex-col gap-2">
         <button
+          :class="{ selected: admin.page === 'management' }"
+          @click="admin.page = 'management'"
+        >
+          概览与任务
+        </button>
+        <button
           :class="{ selected: admin.page === 'libraries' }"
           @click="
             admin.page = 'libraries';
+            selectedLibrary = '';
             error = '';
             notice = '';
           "
@@ -270,10 +283,22 @@ run(() => admin.load()).then(() => {
       </nav>
     </aside>
     <div class="min-w-0">
-      <Users v-if="admin.page === 'users' && admin.isAdmin" />
+      <Management
+        v-if="admin.page === 'management'"
+        @open-library="
+          (id) => {
+            selectedLibrary = id;
+            admin.page = 'libraries';
+          }
+        "
+      />
+      <Users v-else-if="admin.page === 'users' && admin.isAdmin" />
       <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
       <SecurityEvents v-else-if="admin.page === 'security' && admin.isAdmin" />
-      <Libraries v-else-if="admin.page === 'libraries'" />
+      <Libraries
+        v-else-if="admin.page === 'libraries'"
+        :initial-root="selectedLibrary"
+      />
       <template v-else-if="admin.page === 'settings'"
         ><h1>系统设置</h1>
         <p>设置管理中心的站点名称和外观。</p>
@@ -350,7 +375,7 @@ run(() => admin.load()).then(() => {
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.6.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.7.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >
@@ -379,3 +404,25 @@ run(() => admin.load()).then(() => {
     </div>
   </main>
 </template>
+<style scoped>
+@media (max-width: 850px) {
+  .operations-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    row-gap: 20px;
+  }
+  .operations-panel > aside {
+    grid-area: 1/1;
+    margin-bottom: 0;
+  }
+  .operations-panel::after {
+    grid-area: 2/1;
+    height: 220px;
+    margin-top: 0;
+  }
+  .operations-panel > div {
+    grid-area: 3/1;
+  }
+}
+</style>

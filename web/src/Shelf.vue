@@ -409,7 +409,11 @@ onUnmounted(() => {
           </option>
         </select></label
       >
-      <button v-if="admin.canManage" class="manage-link" @click="admin.page = 'libraries'">
+      <button
+        v-if="admin.canManage"
+        class="manage-link"
+        @click="admin.page = 'management'"
+      >
         <Settings :size="17" />管理中心
       </button>
     </aside>
@@ -422,7 +426,9 @@ onUnmounted(() => {
       <template v-if="detail">
         <div class="shelf-toolbar">
           <button @click="back"><ArrowLeft :size="17" />返回书架</button
-          ><button v-if="admin.canManage" @click="beginEdit"><Pencil :size="17" />编辑与整理</button>
+          ><button v-if="admin.canManage" @click="beginEdit">
+            <Pencil :size="17" />编辑与整理
+          </button>
         </div>
         <div class="work-hero">
           <div class="detail-cover">
@@ -811,8 +817,16 @@ onUnmounted(() => {
                 : "书架等待新的故事"
             }}
           </h2>
-          <p>{{ admin.canManage ? '可以调整筛选条件，或进入管理中心检查资源库。' : '可以调整筛选条件；如果尚未获得资源库权限，请联系管理员。' }}</p>
-          <button v-if="admin.canManage" @click="admin.page = 'libraries'">管理资源库</button>
+          <p>
+            {{
+              admin.canManage
+                ? "可以调整筛选条件，或进入管理中心检查资源库。"
+                : "可以调整筛选条件；如果尚未获得资源库权限，请联系管理员。"
+            }}
+          </p>
+          <button v-if="admin.canManage" @click="admin.page = 'libraries'">
+            管理资源库
+          </button>
         </section>
         <div v-if="total" class="pagination">
           <button
