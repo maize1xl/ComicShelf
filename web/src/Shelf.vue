@@ -17,6 +17,8 @@ import {
 import { request, useAdmin, ApiError } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Reader from "./Reader.vue";
+import SeriesPersonal from "./SeriesPersonal.vue";
+const readerBookmark = ref("");
 const readerID = ref(""),
   readerSource = ref("");
 function readBook(id: string, source = "") {
@@ -187,11 +189,12 @@ function back() {
 }
 function route() {
   const reading = location.hash.match(
-    /^#read\/([a-f0-9-]{36})(?:\?source=([a-f0-9-]{36}))?$/i,
+    /^#read\/([a-f0-9-]{36})(?:\?source=([a-f0-9-]{36})(?:&bookmark=([a-f0-9-]{36}))?)?$/i,
   );
   if (reading) {
     readerID.value = reading[1]!;
     readerSource.value = reading[2] || "";
+    readerBookmark.value = reading[3] || "";
     return;
   }
   readerID.value = "";
@@ -351,7 +354,8 @@ onUnmounted(() => {
 <template>
   <Reader
     v-if="readerID"
-    :key="readerID + readerSource"
+    :key="readerID + readerSource + readerBookmark"
+    :bookmark-id="readerBookmark"
     :book-id="readerID"
     :source-id="readerSource"
     @close="closeReader"
@@ -471,6 +475,7 @@ onUnmounted(() => {
               {{ detail.pages.toLocaleString() }} 页</strong
             >
             <p>选择下方卷册即可开始阅读，已有进度会自动恢复。</p>
+            <SeriesPersonal :key="detail.id" :series-id="detail.id" />
           </div>
         </div>
         <form v-if="edit" class="work-editor" @submit.prevent="save">

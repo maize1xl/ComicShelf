@@ -21,7 +21,51 @@ import {
   Pause,
 } from "lucide-vue-next";
 import { ApiError, request, useAdmin } from "./store";
-const props = defineProps<{ bookId: string; sourceId?: string }>();
+const props = defineProps<{
+  bookId: string;
+  sourceId?: string;
+  bookmarkId?: string;
+}>();
+const bookmarkNote = ref(""),
+  bookmarkNotice = ref(""),
+  personalBusy = ref(false);
+async function addBookmark() {
+  if (!manifest.value || personalBusy.value) return;
+  personalBusy.value = true;
+  bookmarkNotice.value = "";
+  try {
+    await request("personal/bookmarks", "POST", {
+      book: props.bookId,
+      ...snapshot(),
+      note: bookmarkNote.value,
+    });
+    bookmarkNote.value = "";
+    bookmarkNotice.value = "书签已保存，可在个人中心查看";
+  } catch (e) {
+    handle(e);
+  } finally {
+    personalBusy.value = false;
+  }
+}
+async function saveDefaults() {
+  if (personalBusy.value) return;
+  personalBusy.value = true;
+  try {
+    const d = await request<{ preferences: { revision: number } }>("personal");
+    await request("personal/preferences", "PUT", {
+      mode: mode.value,
+      direction: direction.value,
+      fit: fit.value,
+      zoom: zoom.value,
+      revision: d.preferences.revision,
+    });
+    bookmarkNotice.value = "已设为默认阅读偏好";
+  } catch (e) {
+    handle(e);
+  } finally {
+    personalBusy.value = false;
+  }
+}
 const emit = defineEmits<{ close: [seriesId: string] }>();
 type Source = {
   id: string;
@@ -55,6 +99,7 @@ type Manifest = {
   source: Source;
   sources: Source[];
   progress: Progress;
+  zoom?: number;
   chapters?: string[];
   previous?: Neighbor;
   next?: Neighbor;
@@ -209,7 +254,13 @@ async function load() {
   try {
     const d = await request<Manifest>(
       `books/${props.bookId}/reader` +
-        (props.sourceId ? "?source=" + encodeURIComponent(props.sourceId) : ""),
+        (props.sourceId
+          ? "?source=" +
+            encodeURIComponent(props.sourceId) +
+            (props.bookmarkId
+              ? "&bookmark=" + encodeURIComponent(props.bookmarkId)
+              : "")
+          : ""),
     );
     if (disposed) return;
     manifest.value = d;
@@ -223,6 +274,7 @@ async function load() {
     mode.value = p.mode || "single";
     direction.value = p.direction || "rtl";
     fit.value = p.fit || "width";
+    zoom.value = d.zoom || 100;
     jump.value = page.value;
     conflict.value = false;
     pending = null;
@@ -232,6 +284,7 @@ async function load() {
     await nextTick();
     await prepareView(true);
     initialized = true;
+    queue();
   } catch (e) {
     handle(e);
   } finally {
@@ -544,8 +597,8 @@ onBeforeUnmount(() => {
         <ArrowLeft :size="20" />
       </button>
       <div class="reader-title">
-        <strong>{{ manifest?.title || "在线阅读器" }}</strong><small
-          v-if="manifest"
+        <strong>{{ manifest?.title || "在线阅读器" }}</strong
+        ><small v-if="manifest"
           >{{
             manifest.number
               ? `第 ${manifest.number} ${manifest.kind}`
@@ -602,6 +655,10 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="settings" class="reader-panel">
         <h2>阅读设置</h2>
+        <button :disabled="personalBusy" @click="saveDefaults">
+          将当前设置作为默认
+        </button>
+        <p v-if="bookmarkNotice" role="status">{{ bookmarkNotice }}</p>
         <label
           >阅读模式<select v-model="mode" aria-label="阅读模式">
             <option value="single">单页</option>
@@ -647,6 +704,21 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="toc" class="reader-panel">
         <h2>目录与来源</h2>
+        <label
+          >书签备注<input
+            v-model="bookmarkNote"
+            maxlength="500"
+            placeholder="记下这一页的感想（可选）"
+        /></label>
+        <button
+          :disabled="
+            personalBusy || chapterBusy || !!chapterError || !allLoaded
+          "
+          @click="addBookmark"
+        >
+          为当前位置添加书签
+        </button>
+        <p v-if="bookmarkNotice" role="status">{{ bookmarkNotice }}</p>
         <label
           >文件来源<select
             :value="manifest.source.id"
@@ -777,7 +849,8 @@ onBeforeUnmount(() => {
             <div v-if="!loaded[n] || imageErrors[n]" class="image-status">
               <span>{{
                 imageErrors[n] ? "图片暂不可用" : "正在加载第 " + n + " 页…"
-              }}</span><button v-if="imageErrors[n]" @click.stop="retry">
+              }}</span
+              ><button v-if="imageErrors[n]" @click.stop="retry">
                 <RotateCcw :size="16" />重试
               </button>
             </div>
@@ -831,9 +904,8 @@ onBeforeUnmount(() => {
           @change="go(Number(($event.target as HTMLInputElement).value))"
         />
         <div class="reader-save">
-          <small :role="conflict ? 'alert' : 'status'">{{
-            saveState
-          }}</small><button v-if="saveState.includes('失败')" @click="flush">
+          <small :role="conflict ? 'alert' : 'status'">{{ saveState }}</small
+          ><button v-if="saveState.includes('失败')" @click="flush">
             重试保存</button
           ><button
             v-if="page + spread.length > total && !completed"

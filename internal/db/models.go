@@ -35,6 +35,56 @@ type LibraryRoot struct {
 	Reused    int32              `json:"reused"`
 }
 
+type PersonalBookmark struct {
+	ID           pgtype.UUID        `json:"id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	BookID       pgtype.UUID        `json:"book_id"`
+	SourceID     pgtype.UUID        `json:"source_id"`
+	MediaVersion int64              `json:"media_version"`
+	Page         int32              `json:"page"`
+	OffsetRatio  float64            `json:"offset_ratio"`
+	Locator      string             `json:"locator"`
+	Note         string             `json:"note"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type PersonalFavorite struct {
+	UserID    pgtype.UUID        `json:"user_id"`
+	SeriesID  pgtype.UUID        `json:"series_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type PersonalList struct {
+	ID        pgtype.UUID        `json:"id"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	Name      string             `json:"name"`
+	Revision  int64              `json:"revision"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PersonalListItem struct {
+	ListID   pgtype.UUID `json:"list_id"`
+	SeriesID pgtype.UUID `json:"series_id"`
+	Position int32       `json:"position"`
+}
+
+type ReaderPreference struct {
+	UserID    pgtype.UUID `json:"user_id"`
+	Mode      string      `json:"mode"`
+	Direction string      `json:"direction"`
+	Fit       string      `json:"fit"`
+	Zoom      int32       `json:"zoom"`
+	Revision  int64       `json:"revision"`
+}
+
+type ReadingDaily struct {
+	UserID     pgtype.UUID        `json:"user_id"`
+	BookID     pgtype.UUID        `json:"book_id"`
+	Day        pgtype.Date        `json:"day"`
+	Page       int32              `json:"page"`
+	LastReadAt pgtype.Timestamptz `json:"last_read_at"`
+}
+
 type ReadingProgress struct {
 	UserID       pgtype.UUID        `json:"user_id"`
 	BookID       pgtype.UUID        `json:"book_id"`
@@ -49,6 +99,7 @@ type ReadingProgress struct {
 	Fit          string             `json:"fit"`
 	Revision     int64              `json:"revision"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	State        string             `json:"state"`
 }
 
 type SettingsHistory struct {

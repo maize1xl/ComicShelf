@@ -23,6 +23,7 @@ type progress struct {
 }
 
 func (a api) reader(g *gin.RouterGroup) {
+	a.personal(g)
 	g.GET("/books/:id/reader", a.readBook)
 	g.PUT("/books/:id/progress", a.saveProgress)
 }
@@ -46,7 +47,14 @@ func (a api) readBook(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	p := progress{Page: 1, Mode: "single", Direction: "rtl", Fit: "width"}
+	prefs := defaultPreferences()
+	e = a.pool.QueryRow(ctx, `SELECT mode,direction,fit,zoom,revision FROM reader_preferences WHERE user_id=$1`, c.MustGet("admin").(db.AdminRow).ID).Scan(&prefs.Mode, &prefs.Direction, &prefs.Fit, &prefs.Zoom, &prefs.Revision)
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		failed(c, e)
+		return
+	}
+	book["zoom"] = prefs.Zoom
+	p := progress{Page: 1, Mode: prefs.Mode, Direction: prefs.Direction, Fit: prefs.Fit}
 	e = a.pool.QueryRow(ctx, `SELECT source_id::text,media_version,page,offset_ratio,locator,completed,mode,direction,fit,revision FROM reading_progress WHERE user_id=$1 AND book_id=$2::uuid`, c.MustGet("admin").(db.AdminRow).ID, id).Scan(&p.Source, &p.MediaVersion, &p.Page, &p.Offset, &p.Locator, &p.Completed, &p.Mode, &p.Direction, &p.Fit, &p.Revision)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		failed(c, e)
@@ -109,6 +117,25 @@ func (a api) readBook(c *gin.Context) {
 			break
 		}
 	}
+	if bookmark := c.Query("bookmark"); bookmark != "" {
+		if !validUUID(bookmark) {
+			fail(c, 400, "无效书签")
+			return
+		}
+		e = a.pool.QueryRow(ctx, `SELECT source_id::text,media_version,page,offset_ratio,locator FROM personal_bookmarks WHERE id=$1::uuid AND user_id=$2 AND book_id=$3::uuid`, bookmark, c.MustGet("admin").(db.AdminRow).ID, id).Scan(&p.Source, &p.MediaVersion, &p.Page, &p.Offset, &p.Locator)
+		if errors.Is(e, pgx.ErrNoRows) {
+			fail(c, 404, "书签不存在")
+			return
+		}
+		if failed(c, e) {
+			return
+		}
+		if p.Source != selected["id"] || p.MediaVersion != selected["media_version"] || p.Page > int(selected["total"].(int32)) {
+			fail(c, 409, "书签来源已变化，请从作品详情重新阅读")
+			return
+		}
+		p.Completed = false
+	}
 	book["sources"] = sources
 	book["source"] = selected
 	book["progress"] = p
@@ -158,6 +185,14 @@ func (a api) saveProgress(c *gin.Context) {
 		fail(c, 409, "其他设备已更新进度，请重新载入后继续")
 		return
 	}
+	if failed(c, e) {
+		return
+	}
+	_, e = tx.Exec(ctx, `UPDATE reading_progress SET state=CASE WHEN completed THEN 'completed' ELSE 'reading' END WHERE user_id=$1 AND book_id=$2::uuid`, user, id)
+	if failed(c, e) {
+		return
+	}
+	_, e = tx.Exec(ctx, `INSERT INTO reading_daily(user_id,book_id,day,page) VALUES($1,$2::uuid,(now() AT TIME ZONE 'Asia/Shanghai')::date,$3) ON CONFLICT(user_id,book_id,day) DO UPDATE SET page=excluded.page,last_read_at=now()`, user, id, p.Page)
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
 		return
 	}

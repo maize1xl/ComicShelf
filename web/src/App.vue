@@ -1,7 +1,23 @@
 <script setup lang="ts">
-import { ref, watch, computed } from "vue";
+import { ref, watch, computed, onMounted, onBeforeUnmount } from "vue";
+function followHash() {
+  if (
+    admin.saved &&
+    (location.hash === "#personal" ||
+      location.hash === "" ||
+      /^#(?:read|work)\//.test(location.hash))
+  )
+    admin.page = location.hash === "#personal" ? "personal" : "shelf";
+}
+onMounted(() => window.addEventListener("hashchange", followHash));
+onBeforeUnmount(() => window.removeEventListener("hashchange", followHash));
 import Libraries from "./Libraries.vue";
 import Shelf from "./Shelf.vue";
+import Personal from "./Personal.vue";
+function navigatePage(page: string) {
+  location.hash = page === "personal" ? "personal" : "";
+  admin.page = page;
+}
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
   LibraryBig,
@@ -101,22 +117,25 @@ async function logout() {
 run(() => admin.load());
 </script>
 <template>
-  <header class="flex items-center justify-between">
+  <header class="flex flex-wrap gap-3 items-center justify-between">
     <div class="flex items-center gap-3 min-w-0">
       <span class="logo"><LibraryBig /></span
       ><strong class="truncate">{{
         admin.saved?.site_name || "ComicShelf"
       }}</strong>
     </div>
+    <nav v-if="admin.saved" class="flex gap-2 flex-wrap">
+      <button @click="navigatePage('shelf')">漫画书架</button
+      ><button @click="navigatePage('personal')">个人中心</button>
+    </nav>
     <button
       v-if="admin.saved"
       @click="run(logout)"
       class="flex items-center gap-2 shrink-0"
     >
-      <span class="max-w-32 truncate">{{ admin.name }}</span><LogOut
-        :size="16"
-      />退出</button
-    ><small v-else>v0.4.0</small>
+      <span class="max-w-32 truncate">{{ admin.name }}</span
+      ><LogOut :size="16" />退出</button
+    ><small v-else>v0.5.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -164,6 +183,7 @@ run(() => admin.load());
       </button>
     </form>
   </main>
+  <Personal v-else-if="admin.page === 'personal'" />
   <Shelf v-else-if="admin.page === 'shelf'" />
   <main v-else-if="draft" class="panel">
     <aside>
@@ -263,7 +283,8 @@ run(() => admin.load());
             </div>
           </fieldset>
           <div class="flex flex-wrap gap-4 items-center justify-end mt-8">
-            <small role="status">{{ notice }}</small><button
+            <small role="status">{{ notice }}</small
+            ><button
               type="button"
               :disabled="busy"
               @click="run(() => admin.load())"
@@ -273,7 +294,7 @@ run(() => admin.load());
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.4.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.5.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >
