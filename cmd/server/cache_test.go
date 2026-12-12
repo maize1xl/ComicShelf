@@ -12,7 +12,59 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestCacheExpiry(t *testing.T) {
+	cc := newImageCache(t.TempDir())
+	cc.settings = db.SettingsRow{MemoryMb: 1, DiskGb: 1}
+	key := strings.Repeat("c", 64)
+	cc.store(key+".webp", []byte("cache"))
+	cc.keep(key, []byte("cache"))
+	cc.files[0].mtime = time.Now().Add(-31 * 24 * time.Hour).UnixNano()
+	cc.expire(time.Now())
+	if cc.diskUsed != 0 || cc.used != 0 || len(cc.files) != 0 {
+		t.Fatal("expiry accounting")
+	}
+	if _, err := os.Stat(filepath.Join(cc.dir, key+".webp")); !os.IsNotExist(err) {
+		t.Fatal("expired file retained", err)
+	}
+}
+
+func TestCacheClearDuringRender(t *testing.T) {
+	cc := newImageCache(t.TempDir())
+	s := db.SettingsRow{Revision: 1, MemoryMb: 1, DiskGb: 1, Workers: 1}
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, err := cc.get(t.Context(), strings.Repeat("b", 64), s, func() ([]byte, error) {
+			close(started)
+			<-release
+			return []byte("rendered"), nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}()
+	<-started
+	if err := cc.clear(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+	if cc.used != 0 || cc.diskUsed != 0 || cc.running != 0 {
+		t.Fatal("render repopulated cleared cache")
+	}
+	if err := os.WriteFile(filepath.Join(cc.dir, "unrelated.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cc.clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cc.dir, "unrelated.txt")); err != nil {
+		t.Fatal("deleted unrelated file", err)
+	}
+}
 
 func TestImageCache(t *testing.T) {
 	dir := t.TempDir()

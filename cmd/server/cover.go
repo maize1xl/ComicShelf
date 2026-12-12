@@ -9,10 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"strconv"
+	"strings"
 )
 
 func (a api) coverHandler() gin.HandlerFunc {
-	cache := newImageCache(a.safeCachePath())
+	cache := a.images
 	return func(c *gin.Context) {
 		var id pgtype.UUID
 		if id.Scan(c.Param("id")) != nil {
@@ -36,7 +37,7 @@ func (a api) coverHandler() gin.HandlerFunc {
 		}
 		ctx := c.Request.Context()
 		var dir, relative, format, entry, version, hint string
-		err := a.pool.QueryRow(ctx, `SELECT r.root_path,s.relative_path,s.format,CASE WHEN s.format='PDF' THEN ($2::int+1)::text ELSE s.entries->>($2::int) END,s.id::text||'/'||s.media_version::text,s.encoding_hint FROM sources s JOIN library_roots r ON r.id=s.root_id WHERE s.id=$1 AND NOT s.missing AND s.format IN ('IMAGES','ZIP','RAR4','RAR5','PDF','EPUB') AND CASE WHEN s.format='PDF' THEN s.page_count ELSE jsonb_array_length(s.entries) END>$2::int`, id, page-1).Scan(&dir, &relative, &format, &entry, &version, &hint)
+		err := a.pool.QueryRow(ctx, `SELECT r.root_path,s.relative_path,s.format,CASE WHEN s.format='PDF' THEN ($2::int+1)::text ELSE s.entries->>($2::int) END,s.id::text||'/'||s.media_version::text,s.encoding_hint FROM sources s JOIN library_roots r ON r.id=s.root_id WHERE s.id=$1 AND NOT s.missing AND s.format IN ('IMAGES','ZIP','RAR4','RAR5','7Z','PDF','EPUB') AND CASE WHEN s.format='PDF' THEN s.page_count ELSE jsonb_array_length(s.entries) END>$2::int`, id, page-1).Scan(&dir, &relative, &format, &entry, &version, &hint)
 		if errors.Is(err, pgx.ErrNoRows) {
 			fail(c, 404, "图片不存在或暂不支持该格式")
 			return
@@ -68,6 +69,17 @@ func (a api) coverHandler() gin.HandlerFunc {
 			spec = scanner.Spec{Width: int(settings.PageWidth), Height: 8192, Quality: int(settings.PageQuality)}
 		}
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
+		etag := `"` + key + `"`
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "private, no-cache")
+		c.Header("Vary", "Authorization, Cookie")
+		for _, candidate := range strings.Split(c.GetHeader("If-None-Match"), ",") {
+			candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
+			if candidate == etag || candidate == "*" {
+				c.Status(304)
+				return
+			}
+		}
 		data, hit, err := cache.get(ctx, key, settings, func() ([]byte, error) {
 			return scanner.RenderWithEncoding(ctx, dir, relative, format, entry, spec, hint)
 		})

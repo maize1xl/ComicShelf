@@ -68,7 +68,7 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 	if shelf["total"] != float64(1) {
 		t.Fatal("shelf filter")
 	}
-	for _, path := range []string{"/pt/settings", "/pt/feeds", "/pt/items", "/pt/downloads", "/management", "/tasks", "/tasks/events", "/schedules", "/settings", "/history", "/users", "/security/events", "/sso", "/directories", "/libraries/" + root + "/catalog"} {
+	for _, path := range []string{"/cache", "/pt/settings", "/pt/feeds", "/pt/items", "/pt/downloads", "/management", "/tasks", "/tasks/events", "/schedules", "/settings", "/history", "/users", "/security/events", "/sso", "/directories", "/libraries/" + root + "/catalog"} {
 		call("GET", path, "", 403)
 	}
 	for _, path := range []string{"/books/" + hiddenBook + "/reader", "/sources/" + hiddenSource + "/cover", "/sources/" + hiddenSource + "/pages/1", "/sources/" + hiddenSource + "/parts/1", "/sources/" + hiddenSource + "/parts/1/images/1", "/shelf/" + hiddenSeries, "/shelf/" + hiddenSeries + "/cover"} {
@@ -114,6 +114,8 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 		t.Fatal("access restore")
 	}
 	newSession(librarian)
+	call("GET", "/cache", "", 403)
+	call("POST", "/cache/clear", `{}`, 403)
 	call("GET", "/pt/settings", "", 403)
 	call("GET", "/pt/items", "", 403)
 	call("GET", "/management", "", 200)

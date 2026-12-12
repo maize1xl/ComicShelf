@@ -44,6 +44,19 @@ type Schedule = {
   next_run_at: string | null;
   last_enqueued_at: string | null;
 };
+const cache = ref<Record<string, number | boolean> | null>(null);
+const clearConfirm = ref(false);
+const mb = (v: number | boolean | undefined) =>
+  (Number(v || 0) / 1048576).toFixed(1);
+async function loadCache() {
+  cache.value = await request<Record<string, number | boolean>>("cache");
+}
+async function clearCache() {
+  await request("cache/clear", "POST", {});
+  clearConfirm.value = false;
+  await loadCache();
+  notice.value = "图片缓存已清理，之后按需重新生成。";
+}
 const emit = defineEmits<{ openLibrary: [id: string] }>();
 const admin = useAdmin(),
   tab = ref("overview"),
@@ -215,7 +228,57 @@ onUnmounted(() => {
       >
         {{ name }}
       </button>
+      <button
+        v-if="admin.isAdmin"
+        :class="{ selected: tab === 'cache' }"
+        :disabled="busy"
+        @click="
+          tab = 'cache';
+          run(loadCache);
+        "
+      >
+        图片缓存
+      </button>
     </div>
+    <section v-if="tab === 'cache' && admin.isAdmin" class="root-summary">
+      <h2>图片缓存</h2>
+      <p>
+        仅管理生成的封面和阅读图片。容量与处理并发数在系统设置中调整。开启自动清理后，访问图片时会清理生成超过30天的磁盘缓存。命中次数自本次服务启动累计。
+      </p>
+      <div v-if="cache" class="management-stats">
+        <div>
+          <small>内存占用</small
+          ><strong>{{ mb(cache.memory_bytes) }} MiB</strong
+          ><small>{{ cache.memory_entries }} 张</small>
+        </div>
+        <div>
+          <small>磁盘占用</small><strong>{{ mb(cache.disk_bytes) }} MiB</strong
+          ><small>{{ cache.disk_entries }} 张</small>
+        </div>
+        <div>
+          <small>内存 / 磁盘命中</small
+          ><strong>{{ cache.memory_hits }} / {{ cache.disk_hits }}</strong>
+        </div>
+        <div>
+          <small>生成 / 失败</small
+          ><strong>{{ cache.misses }} / {{ cache.failures }}</strong>
+        </div>
+      </div>
+      <p v-if="cache && !cache.disk_available">
+        磁盘缓存不可用，当前只使用内存缓存。
+      </p>
+      <div class="management-actions">
+        <button :disabled="busy" @click="run(loadCache)">刷新缓存统计</button>
+        <button :disabled="busy" @click="clearConfirm = true">
+          清理图片缓存
+        </button>
+      </div>
+      <div v-if="clearConfirm" role="alert">
+        <p>清理后首次打开图片需要重新生成，漫画源文件和阅读进度不受影响。</p>
+        <button :disabled="busy" @click="run(clearCache)">确认清理</button>
+        <button :disabled="busy" @click="clearConfirm = false">取消</button>
+      </div>
+    </section>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="!loaded">正在读取管理状态…</p>

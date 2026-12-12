@@ -12,7 +12,8 @@ const admin = useAdmin(),
   error = ref(""),
   notice = ref("");
 const mcpURL = location.origin + "/mcp",
-  specURL = location.origin + "/api/v1/openapi.json";
+  specURL = location.origin + "/api/v1/openapi.json",
+  opdsURL = location.origin + "/api/v1/opds";
 const example = JSON.stringify(
   {
     mcpServers: {
@@ -113,12 +114,28 @@ onMounted(() => run(load));
       </p>
     </section>
     <section>
+      <h2>OPDS漫画目录</h2>
+      <label
+        >OPDS地址<input :value="opdsURL" readonly aria-label="OPDS地址"
+      /></label>
+      <p>
+        开启开放API后可连接OPDS
+        1.2客户端，支持搜索、分页和封面。用户名可填ComicShelf，密码填写个人访问令牌；也支持Bearer认证。
+      </p>
+      <p>
+        令牌需勾选“浏览与搜索作品”；需要下载时再单独勾选“OPDS下载原文件”。目录只展示令牌授权库中的可用压缩包、PDF和EPUB。图片文件夹不会重新打包。
+      </p>
+      <p>
+        远程连接需HTTPS。客户端必须支持所选文件格式，下载后的阅读进度暂不回传。
+      </p>
+    </section>
+    <section>
       <h2>可用能力</h2>
       <p>
         按令牌范围发现可用工具：资源库、双语搜索、作品与卷册、阅读清单、漫画页、个人记录、任务查询。单条收藏和扫描操作需要外部写入开关与对应授权。
       </p>
       <p>
-        Resources提供授权库清单和作品元数据；Prompts提供只读整理建议。账号管理、服务器目录、系统配置及源文件下载不向令牌开放。
+        Resources提供授权库清单和作品元数据；Prompts提供只读整理建议。账号管理、服务器目录和系统配置不向令牌开放。原文件下载仅在OPDS接口单独授权，不向MCP工具开放。
       </p>
       <p>
         关闭模块或撤销令牌后，后续请求立即拒绝。已经提交的收藏或已入队的扫描不会自动撤销。

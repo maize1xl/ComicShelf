@@ -5,13 +5,53 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"golang.org/x/image/bmp"
 	"golang.org/x/image/webp"
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func TestExtendedImages(t *testing.T) {
+	dir, err := Canonical(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := bmp.Encode(&b, image.NewRGBA(image.Rect(0, 0, 80, 120))); err != nil {
+		t.Fatal(err)
+	}
+	avif := exec.CommandContext(t.Context(), "node", "-e", "require('./cmd/media/node_modules/sharp')({create:{width:80,height:120,channels:3,background:'white'}}).avif().toBuffer().then(b=>process.stdout.write(b))")
+	avif.Dir = "../.."
+	a, err := avif.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"第1页.bmp": b.Bytes(), "第2页.avif": a} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := Cover(t.Context(), dir, ".", "IMAGES", name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		cfg, err := webp.DecodeConfig(bytes.NewReader(out))
+		if err != nil || cfg.Width != 80 || cfg.Height != 120 {
+			t.Fatal(cfg, err)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Equal(after, data) {
+			t.Fatal("source changed", err)
+		}
+	}
+	items, err := Scan(t.Context(), dir)
+	if err != nil || len(items) != 1 || items[0].Count != 2 {
+		t.Fatal(items, err)
+	}
+}
 
 func TestCover(t *testing.T) {
 	dir, err := Canonical(t.TempDir())

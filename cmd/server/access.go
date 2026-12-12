@@ -33,6 +33,14 @@ func bookScope(c *gin.Context, column string) string {
 	return column + " IN (SELECT b.id FROM shelf_books b JOIN shelf_editions e ON e.id=b.edition_id JOIN shelf_series t ON t.id=e.series_id WHERE " + scopeSQL(c, "t.root_id") + ")"
 }
 func (a api) authenticate(c *gin.Context) {
+	if c.FullPath() == "/api/v1/opds" || strings.HasPrefix(c.FullPath(), "/api/v1/opds/") {
+		c.Header("WWW-Authenticate", `Basic realm="ComicShelf OPDS", charset="UTF-8"`)
+		if _, password, ok := c.Request.BasicAuth(); ok {
+			c.Request.Header.Set("Authorization", "Bearer "+password)
+		}
+		a.authenticateToken(c)
+		return
+	}
 	if c.GetHeader("Authorization") != "" {
 		a.authenticateToken(c)
 		return
@@ -99,7 +107,7 @@ func (a api) authorize(c *gin.Context) {
 	role := c.GetString("role")
 	path := strings.TrimPrefix(c.FullPath(), "/api/v1")
 	write := c.Request.Method != "GET"
-	adminOnly := strings.HasPrefix(path, "/pt/") || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
+	adminOnly := path == "/cache" || strings.HasPrefix(path, "/cache/") || strings.HasPrefix(path, "/pt/") || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
 	if adminOnly && role != "admin" {
 		fail(c, 403, "需要系统管理员权限")
 		return
@@ -122,7 +130,7 @@ func (a api) authorize(c *gin.Context) {
 		return
 	}
 	switch {
-	case strings.HasPrefix(path, "/sources/"):
+	case strings.HasPrefix(path, "/sources/"), strings.HasPrefix(path, "/opds/sources/"):
 		a.allowObject(c, "source", id)
 	case strings.HasPrefix(path, "/books/"), strings.HasPrefix(path, "/personal/books/"):
 		a.allowObject(c, "book", id)

@@ -23,10 +23,11 @@ import (
 )
 
 type api struct {
-	pool  *pgxpool.Pool
-	q     *db.Queries
-	key   string
-	limit *rate.Limiter
+	pool   *pgxpool.Pool
+	q      *db.Queries
+	key    string
+	limit  *rate.Limiter
+	images *imageCache
 }
 
 func fail(c *gin.Context, status int, msg string) { c.AbortWithStatusJSON(status, gin.H{"error": msg}) }
@@ -44,7 +45,8 @@ func cookie(c *gin.Context, value string, age int) {
 	c.SetCookie("cs_session", value, age, "/", "", c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https", true)
 }
 func router(pool *pgxpool.Pool, key string) http.Handler {
-	a := api{pool, db.New(pool), key, rate.NewLimiter(1, 10)}
+	a := api{pool: pool, q: db.New(pool), key: key, limit: rate.NewLimiter(1, 10)}
+	a.images = newImageCache(a.safeCachePath())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))
@@ -61,7 +63,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.9.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.10.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
@@ -97,6 +99,8 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	a.accounts(admin)
 	a.integrations(admin)
 	a.pt(admin)
+	a.cacheManagement(admin)
+	a.opds(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)

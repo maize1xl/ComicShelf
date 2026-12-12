@@ -708,7 +708,15 @@ onUnmounted(() => {
               >格式<select v-model="format">
                 <option value="">全部格式</option>
                 <option
-                  v-for="f in ['ZIP', 'RAR4', 'RAR5', 'IMAGES', 'PDF', 'EPUB']"
+                  v-for="f in [
+                    'ZIP',
+                    'RAR4',
+                    'RAR5',
+                    '7Z',
+                    'IMAGES',
+                    'PDF',
+                    'EPUB',
+                  ]"
                   :key="f"
                 >
                   {{ f }}

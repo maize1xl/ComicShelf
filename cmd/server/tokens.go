@@ -14,7 +14,7 @@ import (
 
 type mcpBridgeKey struct{}
 
-var tokenScopes = map[string]bool{"library:read": true, "reader:read": true, "personal:read": true, "personal:write": true, "tasks:read": true, "scan:write": true}
+var tokenScopes = map[string]bool{"download:read": true, "library:read": true, "reader:read": true, "personal:read": true, "personal:write": true, "tasks:read": true, "scan:write": true}
 
 func (a api) authenticateToken(c *gin.Context) {
 	host, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
@@ -86,6 +86,10 @@ func hasScope(c *gin.Context, want string) bool {
 func requiredTokenScope(path, method string) string {
 	read := method == http.MethodGet
 	switch {
+	case read && path == "/opds/sources/:id/file":
+		return "download:read"
+	case read && (path == "/opds" || path == "/opds/search" || path == "/opds/sources/:id/cover"):
+		return "library:read"
 	case read && (path == "/libraries" || path == "/shelf" || path == "/shelf/:id" || path == "/shelf/:id/cover"):
 		return "library:read"
 	case read && (path == "/sources/:id/cover" || path == "/sources/:id/pages/:page" || path == "/sources/:id/parts/:part" || path == "/sources/:id/parts/:part/images/:image" || path == "/books/:id/reader"):

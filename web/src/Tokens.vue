@@ -24,7 +24,8 @@ const admin = useAdmin(),
   busy = ref(false),
   notice = ref("");
 const labels: Record<string, string> = {
-  "library:read": "浏览与搜索作品",
+  "library:read": "浏览与搜索作品 / OPDS目录",
+  "download:read": "OPDS下载原文件（单独授权）",
   "reader:read": "阅读清单与漫画页",
   "personal:read": "查看本人阅读记录",
   "personal:write": "修改本人收藏、书单与进度",

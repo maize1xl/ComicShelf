@@ -32,6 +32,8 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 		}
 		queries := []string{}
 		switch path {
+		case "/opds":
+			queries = []string{"q", "page"}
 		case "/shelf":
 			queries = []string{"q", "root", "author", "tag", "status", "format", "sort", "page", "size"}
 		case "/pt/items":
@@ -62,7 +64,21 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 			mime = "text/event-stream"
 			schema = map[string]any{"type": "string"}
 		}
+		if path == "/opds" || path == "/opds/search" {
+			mime = opdsType
+			if path == "/opds/search" {
+				mime = "application/opensearchdescription+xml"
+			}
+			schema = map[string]any{"type": "string"}
+		}
 		content := map[string]any{mime: map[string]any{"schema": schema}}
+		if path == "/opds/sources/:id/file" {
+			content = map[string]any{}
+			for _, format := range []string{"ZIP", "RAR4", "7Z", "PDF", "EPUB"} {
+				content[opdsMIME(format)] = map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}}
+			}
+			params = append(params, map[string]any{"name": "Range", "in": "header", "schema": map[string]any{"type": "string"}})
+		}
 		if path == "/shelf/:id/cover" {
 			// Shelf covers may reuse an existing JPEG or PNG cache entry.
 			for _, typ := range []string{"image/jpeg", "image/png"} {
@@ -106,5 +122,5 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 		}
 		paths[normalized].(map[string]any)[strings.ToLower(r.Method)] = op
 	}
-	return map[string]any{"openapi": "3.1.0", "info": map[string]any{"title": "ComicShelf 开放API", "version": "0.9.0", "description": "仅描述支持Bearer令牌的业务接口。管理员先启用开放API；写入另需全局写入开关和对应scope。用户当前角色、资源库授权和令牌库范围取交集。HTTP仅允许本机，远程需HTTPS（或由本机反向代理终止TLS）。不开放账号管理、服务器目录、系统配置或原文件下载。MCP单独使用/mcp Streamable HTTP，不使用REST的X-ComicShelf头。"}, "servers": []any{map[string]string{"url": "/api/v1"}}, "security": []any{map[string]any{"bearerAuth": []string{}}}, "components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "bearerFormat": "ComicShelf access token"}}, "schemas": map[string]any{"Error": map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}}}}}, "paths": paths}
+	return map[string]any{"openapi": "3.1.0", "info": map[string]any{"title": "ComicShelf 开放API", "version": "0.10.0", "description": "仅描述支持Bearer令牌的业务接口。管理员先启用开放API；写入另需全局写入开关和对应scope。用户当前角色、资源库授权和令牌库范围取交集。HTTP仅允许本机，远程需HTTPS（或由本机反向代理终止TLS）。不开放账号管理、服务器目录或系统配置。OPDS下载原文件须单独download:read范围，支持Range；OPDS也可用Basic认证，密码填写个人令牌。MCP单独使用/mcp Streamable HTTP，不使用REST的X-ComicShelf头。"}, "servers": []any{map[string]string{"url": "/api/v1"}}, "security": []any{map[string]any{"bearerAuth": []string{}}}, "components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "bearerFormat": "ComicShelf access token"}}, "schemas": map[string]any{"Error": map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}}}}}, "paths": paths}
 }

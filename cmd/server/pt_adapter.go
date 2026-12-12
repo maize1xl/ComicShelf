@@ -72,7 +72,7 @@ func ptHTTP(ctx context.Context, client *http.Client, method, raw string, form u
 	if e != nil {
 		return nil, errors.New("请求地址无效")
 	}
-	req.Header.Set("User-Agent", "ComicShelf/0.9.0")
+	req.Header.Set("User-Agent", "ComicShelf/0.10.0")
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}

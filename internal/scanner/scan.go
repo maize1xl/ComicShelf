@@ -73,7 +73,7 @@ func Natural(a, b string) int {
 }
 func imageFile(p string) bool {
 	switch strings.ToLower(path.Ext(p)) {
-	case ".jpg", ".jpeg", ".png", ".webp", ".gif":
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp":
 		return true
 	}
 	return false
@@ -152,7 +152,7 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 			return nil
 		}
 		switch strings.ToLower(path.Ext(p)) {
-		case ".zip", ".cbz", ".cbr", ".rar", ".pdf", ".epub":
+		case ".zip", ".cbz", ".cbr", ".rar", ".pdf", ".epub", ".7z", ".cb7":
 		default:
 			return nil
 		}
@@ -298,6 +298,39 @@ func inspect(ctx context.Context, f *os.File, p string, size int64, hint string)
 				return
 			}
 			if entry.Mode().IsRegular() && entry.UncompressedSize64 > 0 && !add(resolved(entry, p, hint)) {
+				return
+			}
+		}
+	case strings.HasPrefix(sig, "7z\xbc\xaf\x27\x1c"):
+		v.Format = "7Z"
+		z, err := openSeven(ctx, f, size)
+		if err != nil {
+			v.Issue = "7Z损坏、加密、算法不支持或超过预算"
+			return
+		}
+		checked := map[int]bool{}
+		for _, member := range z.File {
+			if !member.Mode().IsRegular() || member.UncompressedSize == 0 {
+				continue
+			}
+			if !checked[member.Stream] {
+				r, e := member.Open()
+				if e != nil {
+					v.Issue = "7Z加密、算法不支持或超过预算"
+					v.Entries = nil
+					return
+				}
+				var b [1]byte
+				_, e = io.ReadFull(r, b[:])
+				r.Close()
+				if e != nil {
+					v.Issue = "7Z内容损坏或不可解码"
+					v.Entries = nil
+					return
+				}
+				checked[member.Stream] = true
+			}
+			if !add(member.Name) {
 				return
 			}
 		}

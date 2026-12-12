@@ -13,12 +13,13 @@ async function render() {
   if (offset !== size) throw Error();
   const img = sharp(input, { limitInputPixels: 260000000, sequentialRead: true, pages: 1 });
   const meta = await img.metadata();
-  if (!['jpeg','png','webp','gif'].includes(meta.format)) throw Error();
+  if (!['jpeg','png','webp','gif','heif'].includes(meta.format)) throw Error();
+  if (meta.format === 'heif' && meta.compression !== 'av1') throw Error();
   // Progressive JPEG needs coefficient buffers even with shrink-on-load.
   const pixels = meta.width * meta.height;
   const available = Math.min(require('node:os').freemem(), process.availableMemory?.() ?? 0);
   const required = pixels * (2 * meta.channels + 2) + 512 * 1024 ** 2;
-  if (Math.max(meta.width, meta.height) > 32768 || (pixels > 40000000 && (meta.format !== 'jpeg' || (meta.isProgressive && (meta.channels > 3 || available < required))))) {
+  if (!Number.isSafeInteger(pixels) || pixels < 1 || pixels > 260000000 || Math.max(meta.width, meta.height) > 32768 || (pixels > 40000000 && (meta.format !== 'jpeg' || (meta.isProgressive && (meta.channels > 3 || available < required))))) {
     process.exitCode = 42;
     return;
   }

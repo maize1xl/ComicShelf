@@ -16,7 +16,9 @@ const failed = ref(false);
       v-if="
         !missing &&
         pages > 0 &&
-        ['ZIP', 'IMAGES', 'RAR4', 'RAR5', 'PDF', 'EPUB'].includes(format) &&
+        ['ZIP', 'IMAGES', 'RAR4', 'RAR5', '7Z', 'PDF', 'EPUB'].includes(
+          format,
+        ) &&
         !failed
       "
       loading="lazy"

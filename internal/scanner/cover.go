@@ -4,11 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"io/fs"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nwaples/rardecode/v2"
+	"golang.org/x/image/bmp"
 	"golang.org/x/image/webp"
 )
 
@@ -130,6 +132,25 @@ func RenderWithEncoding(ctx context.Context, dir, source, format, entry string, 
 			defer r.Close()
 			return thumbnail(ctx, r, int64(member.UncompressedSize64))
 		}
+	case "7Z":
+		z, err := openSeven(ctx, f, info.Size())
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range z.File {
+			if strings.ReplaceAll(member.Name, "\\", "/") != entry || !member.Mode().IsRegular() {
+				continue
+			}
+			if member.UncompressedSize > maxCoverBytes {
+				return nil, ErrCoverLimit
+			}
+			r, err := member.Open()
+			if err != nil {
+				return nil, err
+			}
+			defer r.Close()
+			return thumbnail(ctx, r, int64(member.UncompressedSize))
+		}
 	case "RAR4", "RAR5":
 		r, err := rardecode.NewReader(f, rardecode.MaxDictionarySize(32<<20))
 		if err != nil {
@@ -166,9 +187,47 @@ func (s Spec) thumbnail(ctx context.Context, r io.Reader, size int64) ([]byte, e
 	// Reject unknown formats before handing any bytes to native loaders.
 	var head bytes.Buffer
 	input := io.LimitReader(r, size+1)
-	cfg, _, err := image.DecodeConfig(io.TeeReader(io.LimitReader(input, 2<<20), &head))
-	if err != nil {
+	prefix := make([]byte, min(size, 256))
+	if _, err := io.ReadFull(input, prefix); err != nil {
 		return nil, err
+	}
+	input = io.LimitReader(io.MultiReader(bytes.NewReader(prefix), input), size+1)
+	cfg, format, err := image.DecodeConfig(io.TeeReader(io.LimitReader(input, 2<<20), &head))
+	if err != nil {
+		// AVIF metadata is checked by the bounded native worker before decoding.
+		if !avifHeader(prefix) {
+			return nil, err
+		}
+		select {
+		case largeSlot <- struct{}{}:
+			defer func() { <-largeSlot }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return s.worker(ctx, io.MultiReader(&head, input), size, "render.cjs", "")
+	}
+	if format == "bmp" {
+		if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 32768 || cfg.Height > 32768 || int64(cfg.Width)*int64(cfg.Height) > 40000000 {
+			return nil, ErrCoverLimit
+		}
+		select {
+		case largeSlot <- struct{}{}:
+			defer func() { <-largeSlot }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		img, e := bmp.Decode(io.MultiReader(&head, input))
+		if e != nil {
+			return nil, e
+		}
+		var normalized bytes.Buffer
+		if e := png.Encode(&normalized, img); e != nil {
+			return nil, e
+		}
+		if normalized.Len() > maxCoverBytes {
+			return nil, ErrCoverLimit
+		}
+		return s.worker(ctx, &normalized, int64(normalized.Len()), "render.cjs", "")
 	}
 	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 32768 || cfg.Height > 32768 || int64(cfg.Width)*int64(cfg.Height) > 260000000 {
 		return nil, ErrCoverLimit
@@ -183,6 +242,25 @@ func (s Spec) thumbnail(ctx context.Context, r io.Reader, size int64) ([]byte, e
 	}
 	return s.worker(ctx, io.MultiReader(&head, input), size, "render.cjs", "")
 }
+func avifHeader(b []byte) bool {
+	if len(b) < 16 || string(b[4:8]) != "ftyp" {
+		return false
+	}
+	n := int(binary.BigEndian.Uint32(b[:4]))
+	if n < 16 || n > len(b) || n%4 != 0 {
+		return false
+	}
+	for i := 8; i+4 <= n; i += 4 {
+		if i == 12 {
+			continue
+		}
+		if string(b[i:i+4]) == "avif" || string(b[i:i+4]) == "avis" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s Spec) worker(ctx context.Context, input io.Reader, size int64, program, page string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

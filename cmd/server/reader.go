@@ -69,7 +69,7 @@ func (a api) readBook(c *gin.Context) {
 		return
 	}
 	readable := func(s map[string]any) bool {
-		return !s["missing"].(bool) && s["issue"].(string) == "" && s["total"].(int32) > 0 && slices.Contains([]string{"ZIP", "RAR4", "RAR5", "IMAGES", "PDF", "EPUB"}, s["format"].(string))
+		return !s["missing"].(bool) && s["issue"].(string) == "" && s["total"].(int32) > 0 && slices.Contains([]string{"ZIP", "RAR4", "RAR5", "7Z", "IMAGES", "PDF", "EPUB"}, s["format"].(string))
 	}
 	var selected map[string]any
 	for _, s := range sources {

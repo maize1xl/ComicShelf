@@ -62,7 +62,9 @@ func testOpenAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, st
 		return w
 	}
 	call(token, "GET", "/shelf", "", 403)
+	call(token, "GET", "/opds", "", 403)
 	configure(true, true, false)
+	testOPDS(t, p, handler, root, book, hiddenSource, token, mint)
 	if strings.Contains(admin("GET", "/api/v1/account/tokens", "", 200).Body.String(), token) {
 		t.Fatal("token leaked in list")
 	}
@@ -72,6 +74,16 @@ func testOpenAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, st
 		t.Fatal("plaintext stored")
 	}
 	call(token, "GET", "/shelf", "", 200)
+	imageResponse := call(token, "GET", "/sources/"+source+"/pages/1", "", 200)
+	conditional := httptest.NewRequest("GET", "http://127.0.0.1/api/v1/sources/"+source+"/pages/1", nil)
+	conditional.RemoteAddr = "127.0.0.1:12345"
+	conditional.Header.Set("Authorization", "Bearer "+token)
+	conditional.Header.Set("If-None-Match", imageResponse.Header().Get("ETag"))
+	cachedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(cachedResponse, conditional)
+	if cachedResponse.Code != 304 || cachedResponse.Body.Len() != 0 {
+		t.Fatal("conditional image response", cachedResponse.Code)
+	}
 	call(token, "GET", "/shelf/"+hiddenSeries, "", 404)
 	call(token, "GET", "/sources/"+hiddenSource+"/pages/1", "", 404)
 	for _, path := range []string{"/settings", "/directories", "/users", "/sso", "/integrations", "/account/tokens"} {

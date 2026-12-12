@@ -11,6 +11,9 @@ import (
 	"regexp"
 	"sort"
 	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func cachePath() string { p, _ := filepath.Abs("data/images-v1"); return p }
@@ -54,17 +57,23 @@ type diskImage struct {
 	mtime int64
 }
 type imageCache struct {
-	mu       sync.Mutex
-	running  int
-	changed  chan struct{}
-	pending  map[string]bool
-	lru      list.List
-	memory   map[string]*list.Element
-	used     int
-	dir      string
-	files    []diskImage
-	diskUsed int64
-	settings db.SettingsRow
+	mu         sync.Mutex
+	running    int
+	changed    chan struct{}
+	pending    map[string]bool
+	lru        list.List
+	memory     map[string]*list.Element
+	used       int
+	dir        string
+	files      []diskImage
+	diskUsed   int64
+	settings   db.SettingsRow
+	lastSweep  time.Time
+	generation uint64
+	memoryHits uint64
+	diskHits   uint64
+	misses     uint64
+	failures   uint64
 }
 
 var cacheName = regexp.MustCompile(`^[0-9a-f]{64}\.webp$`)
@@ -133,7 +142,7 @@ func (cc *imageCache) store(name string, b []byte) {
 		return
 	}
 	cc.diskUsed += size
-	cc.files = append(cc.files, diskImage{name, size, 0})
+	cc.files = append(cc.files, diskImage{name, size, time.Now().UnixNano()})
 }
 func (cc *imageCache) read(name string) []byte {
 	if cc.dir == "" || cc.settings.DiskGb == 0 {
@@ -141,10 +150,13 @@ func (cc *imageCache) read(name string) []byte {
 	}
 	p := filepath.Join(cc.dir, name)
 	info, e := os.Lstat(p)
-	if e != nil || !info.Mode().IsRegular() || info.Size() > 24<<20 {
+	if e != nil && !os.IsNotExist(e) || e == nil && !info.Mode().IsRegular() {
 		return nil
 	}
-	b, e := os.ReadFile(p)
+	var b []byte
+	if e == nil && info.Size() <= 24<<20 {
+		b, e = os.ReadFile(p)
+	}
 	if e == nil && len(b) >= 12 {
 		if _, e = webp.DecodeConfig(bytes.NewReader(b)); e == nil && int(b[4])|int(b[5])<<8|int(b[6])<<16|int(b[7])<<24 == len(b)-8 {
 			return b
@@ -152,6 +164,9 @@ func (cc *imageCache) read(name string) []byte {
 	}
 	for i, v := range cc.files {
 		if v.name == name {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return nil
+			}
 			cc.files = append(cc.files[:i], cc.files[i+1:]...)
 			cc.diskUsed -= v.size
 			break
@@ -169,16 +184,21 @@ func (cc *imageCache) get(ctx context.Context, key string, s db.SettingsRow, loa
 		cc.trimMemory(0)
 		cc.room(0)
 	}
+	if cc.settings.AutoClean && time.Since(cc.lastSweep) >= time.Minute {
+		cc.expire(time.Now())
+	}
 	name := key + ".webp"
 	for {
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
 		if el := cc.memory[key]; el != nil {
+			cc.memoryHits++
 			cc.lru.MoveToFront(el)
 			return el.Value.(memoryImage).data, "memory", nil
 		}
 		if b := cc.read(name); b != nil {
+			cc.diskHits++
 			cc.keep(key, b)
 			return b, "disk", nil
 		}
@@ -193,6 +213,8 @@ func (cc *imageCache) get(ctx context.Context, key string, s db.SettingsRow, loa
 		}
 		cc.mu.Lock()
 	}
+	cc.misses++
+	generation := cc.generation
 	cc.running++
 	cc.pending[key] = true
 	cc.mu.Unlock()
@@ -202,12 +224,78 @@ func (cc *imageCache) get(ctx context.Context, key string, s db.SettingsRow, loa
 	delete(cc.pending, key)
 	close(cc.changed)
 	cc.changed = make(chan struct{})
-	if e == nil {
+	if e != nil {
+		cc.failures++
+	} else if generation == cc.generation {
 		cc.keep(key, b)
 		cc.store(name, b)
 	}
 	return b, "miss", e
 }
+
+// Expiry is based on generation time, independent of access frequency.
+func (cc *imageCache) expire(now time.Time) {
+	cc.lastSweep = now
+	cutoff := now.Add(-30 * 24 * time.Hour).UnixNano()
+	remaining := cc.files[:0]
+	for _, f := range cc.files {
+		if f.mtime >= cutoff {
+			remaining = append(remaining, f)
+			continue
+		}
+		if err := os.Remove(filepath.Join(cc.dir, f.name)); err != nil && !os.IsNotExist(err) {
+			remaining = append(remaining, f)
+			continue
+		}
+		cc.diskUsed -= f.size
+		key := f.name[:len(f.name)-5]
+		if el := cc.memory[key]; el != nil {
+			cc.used -= len(cc.lru.Remove(el).(memoryImage).data)
+			delete(cc.memory, key)
+		}
+	}
+	cc.files = remaining
+}
+
+// Clear only files owned by this cache. In-flight renders may finish serving their
+// caller, but cannot repopulate a cache cleared after they started.
+func (cc *imageCache) clear() error {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	cc.generation++
+	cc.memory = make(map[string]*list.Element)
+	cc.lru.Init()
+	cc.used = 0
+	remaining := cc.files[:0]
+	var first error
+	for _, f := range cc.files {
+		if err := os.Remove(filepath.Join(cc.dir, f.name)); err != nil && !os.IsNotExist(err) {
+			remaining = append(remaining, f)
+			if first == nil {
+				first = err
+			}
+		} else {
+			cc.diskUsed -= f.size
+		}
+	}
+	cc.files = remaining
+	return first
+}
+
+func (a api) cacheManagement(g *gin.RouterGroup) {
+	g.GET("/cache", func(c *gin.Context) {
+		cc := a.images
+		cc.mu.Lock()
+		defer cc.mu.Unlock()
+		c.JSON(200, gin.H{"memory_bytes": cc.used, "memory_entries": len(cc.memory), "disk_bytes": cc.diskUsed, "disk_entries": len(cc.files), "running": cc.running, "memory_hits": cc.memoryHits, "disk_hits": cc.diskHits, "misses": cc.misses, "failures": cc.failures, "disk_available": cc.dir != ""})
+	})
+	g.POST("/cache/clear", func(c *gin.Context) {
+		if !failed(c, a.images.clear()) {
+			c.Status(204)
+		}
+	})
+}
+
 func (cc *imageCache) keep(key string, b []byte) {
 	if len(b) > int(cc.settings.MemoryMb)<<20 {
 		return
