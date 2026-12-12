@@ -118,6 +118,62 @@ type PersonalListItem struct {
 	Position int32       `json:"position"`
 }
 
+type PtDownload struct {
+	ID            pgtype.UUID        `json:"id"`
+	ItemID        pgtype.UUID        `json:"item_id"`
+	RootID        pgtype.UUID        `json:"root_id"`
+	RemotePath    string             `json:"remote_path"`
+	DownloaderUrl string             `json:"downloader_url"`
+	DownloadUrl   string             `json:"download_url"`
+	SavePath      string             `json:"save_path"`
+	State         string             `json:"state"`
+	TorrentHash   string             `json:"torrent_hash"`
+	Progress      float64            `json:"progress"`
+	Note          string             `json:"note"`
+	ScanTaskID    pgtype.UUID        `json:"scan_task_id"`
+	RequestedBy   pgtype.UUID        `json:"requested_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PtFeed struct {
+	ID              pgtype.UUID        `json:"id"`
+	Name            string             `json:"name"`
+	Kind            string             `json:"kind"`
+	Url             string             `json:"url"`
+	Keyword         string             `json:"keyword"`
+	Enabled         bool               `json:"enabled"`
+	IntervalMinutes int32              `json:"interval_minutes"`
+	RootID          pgtype.UUID        `json:"root_id"`
+	RemotePath      string             `json:"remote_path"`
+	NextRunAt       pgtype.Timestamptz `json:"next_run_at"`
+	LastRunAt       pgtype.Timestamptz `json:"last_run_at"`
+	LastError       string             `json:"last_error"`
+	Revision        int64              `json:"revision"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type PtItem struct {
+	ID          pgtype.UUID        `json:"id"`
+	FeedID      pgtype.UUID        `json:"feed_id"`
+	ExternalKey string             `json:"external_key"`
+	Title       string             `json:"title"`
+	DownloadUrl string             `json:"download_url"`
+	SizeBytes   int64              `json:"size_bytes"`
+	Published   string             `json:"published"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type PtSetting struct {
+	Singleton     bool   `json:"singleton"`
+	Enabled       bool   `json:"enabled"`
+	DownloaderUrl string `json:"downloader_url"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	SavePath      string `json:"save_path"`
+	Revision      int64  `json:"revision"`
+}
+
 type ReaderPreference struct {
 	UserID    pgtype.UUID `json:"user_id"`
 	Mode      string      `json:"mode"`

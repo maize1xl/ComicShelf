@@ -1,0 +1,572 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { request } from "./store";
+type Config = {
+  enabled: boolean;
+  downloader_url: string;
+  username: string;
+  has_password: boolean;
+  save_path: string;
+  revision: number;
+};
+type Feed = {
+  id: string;
+  name: string;
+  kind: string;
+  keyword: string;
+  enabled: boolean;
+  interval_minutes: number;
+  root_id: string | null;
+  remote_path: string;
+  revision: number;
+  last_error: string;
+  last_run_at: string | null;
+  next_run_at: string;
+};
+type Item = {
+  id: string;
+  title: string;
+  feed_name: string;
+  size_bytes: number;
+  download_id: string | null;
+  download_state: string | null;
+};
+type Download = {
+  id: string;
+  title: string;
+  state: string;
+  progress: number;
+  note: string;
+  scan_task_id: string | null;
+};
+const config = ref<Config>(),
+  password = ref(""),
+  feeds = ref<Feed[]>([]),
+  roots = ref<{ id: string; name: string }[]>([]),
+  items = ref<Item[]>([]),
+  jobs = ref<Download[]>([]),
+  tab = ref("settings"),
+  busy = ref(false),
+  error = ref(""),
+  notice = ref(""),
+  query = ref(""),
+  feedFilter = ref(""),
+  page = ref(1),
+  jobPage = ref(1),
+  more = ref(false),
+  jobMore = ref(false);
+const edit = ref({
+  id: "",
+  name: "",
+  kind: "rss",
+  url: "",
+  keyword: "",
+  enabled: false,
+  interval_minutes: 60,
+  root_id: "",
+  remote_path: "",
+  revision: 0,
+});
+const preview = ref<{
+  id: string;
+  title: string;
+  save_path: string;
+  root_id: string;
+} | null>(null);
+const states: Record<string, string> = {
+  pending: "等待发送",
+  submitted: "下载器处理中",
+  uncertain: "发送结果待核对",
+  completed: "下载完成",
+  imported: "已提交入库扫描",
+  ignored: "已停止跟踪",
+};
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = notice.value = "";
+  try {
+    await fn();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "操作失败";
+  } finally {
+    busy.value = false;
+  }
+}
+async function load() {
+  [config.value, feeds.value, roots.value] = await Promise.all([
+    request<Config>("pt/settings"),
+    request<Feed[]>("pt/feeds"),
+    request<typeof roots.value>("libraries"),
+  ]);
+  if (config.value.enabled) {
+    await loadItems();
+    await loadJobs();
+  } else {
+    items.value = [];
+    jobs.value = [];
+    preview.value = null;
+  }
+}
+async function loadItems() {
+  const v = await request<{ items: Item[]; more: boolean }>(
+    "pt/items?" +
+      new URLSearchParams({
+        q: query.value,
+        page: String(page.value),
+        feed: feedFilter.value,
+      }),
+  );
+  items.value = v.items;
+  more.value = v.more;
+}
+async function loadJobs() {
+  const v = await request<{ items: Download[]; more: boolean }>(
+    "pt/downloads?page=" + jobPage.value,
+  );
+  jobs.value = v.items;
+  jobMore.value = v.more;
+}
+async function save() {
+  await request("pt/settings", "PUT", {
+    ...config.value,
+    ...(password.value ? { password: password.value } : {}),
+  });
+  password.value = "";
+  await load();
+  notice.value = config.value?.enabled
+    ? "PT已启用；下载仍需逐条人工确认"
+    : "PT已关闭，不再发起站点请求、下载器同步或新的入库触发。外部下载与做种保持不变";
+}
+function choose(f?: Feed) {
+  edit.value = f
+    ? { ...f, root_id: f.root_id || "", url: "" }
+    : {
+        id: "",
+        name: "",
+        kind: "rss",
+        url: "",
+        keyword: "",
+        enabled: false,
+        interval_minutes: 60,
+        root_id: "",
+        remote_path: "",
+        revision: 0,
+      };
+}
+async function saveFeed() {
+  await request(
+    "pt/feeds" + (edit.value.id ? "/" + edit.value.id : ""),
+    edit.value.id ? "PUT" : "POST",
+    edit.value,
+  );
+  choose();
+  await load();
+  notice.value = "订阅已保存；敏感订阅地址不回显";
+}
+async function refresh(id: string) {
+  const v = await request<{ items: number }>(
+    "pt/feeds/" + id + "/refresh",
+    "POST",
+    {},
+  );
+  await load();
+  notice.value = "订阅读取完成，本次匹配 " + v.items + " 条候选；未自动下载";
+}
+async function prepare(i: Item) {
+  const v = await request<{
+    title: string;
+    save_path: string;
+    root_id: string;
+  }>("pt/items/" + i.id + "/download", "POST", { confirm: false });
+  preview.value = { id: i.id, ...v };
+}
+async function download() {
+  if (!preview.value) return;
+  await request("pt/items/" + preview.value.id + "/download", "POST", {
+    confirm: true,
+  });
+  preview.value = null;
+  await loadItems();
+  await loadJobs();
+  notice.value = "已记录下载请求，后台将在约30秒内尝试发送；不会自动重复提交";
+}
+async function sync(id: string) {
+  await request("pt/downloads/" + id + "/sync", "POST", {});
+  await loadJobs();
+  notice.value = "任务已同步；入库扫描结果请查看任务中心";
+}
+async function ignore(id: string) {
+  await request("pt/downloads/" + id + "/ignore", "POST", {});
+  await loadJobs();
+  notice.value = "已停止本地跟踪，不会暂停或删除外部任务";
+}
+onMounted(() => run(load));
+</script>
+<template>
+  <div class="pt-panel">
+    <small class="chapter">COMICSHELF / PT</small>
+    <h1>PT 与扩展生态</h1>
+    <p>
+      支持多个PT站的RSS / Torznab订阅，共用qBittorrent下载器。
+      各站点独立配置凭据、周期、关键词与入库目录。候选资源需要逐条确认下载；ComicShelf
+      只读扫描，不移动、重命名或删除漫画。
+    </p>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <nav class="pt-actions">
+      <button
+        v-for="t in [
+          { id: 'settings', name: '模块与下载器' },
+          { id: 'feeds', name: '订阅管理' },
+          { id: 'items', name: '候选资源' },
+          { id: 'jobs', name: '下载与入库' },
+        ]"
+        :key="t.id"
+        :class="{ selected: tab === t.id }"
+        @click="tab = t.id"
+      >
+        {{ t.name }}</button
+      ><button :disabled="busy" @click="run(load)">刷新状态</button>
+    </nav>
+    <template v-if="config">
+      <form v-if="tab === 'settings'" @submit.prevent="run(save)">
+        <h2>模块与下载器</h2>
+        <label class="pt-check"
+          ><input type="checkbox" v-model="config.enabled" />启用PT模块</label
+        >
+        <p>
+          关闭会等待正在处理的请求结束，然后阻止新站点访问、订阅调度、下载器请求与入库触发。保留配置和历史，不停止外部下载或做种。普通漫画扫描不受影响。
+        </p>
+        <label
+          >qBittorrent地址<input
+            v-model="config.downloader_url"
+            aria-label="qBittorrent地址"
+            placeholder="http://192.168.1.2:8080"
+        /></label>
+        <label
+          >下载器用户名<input
+            v-model="config.username"
+            autocomplete="off" /></label
+        ><label
+          >下载器密码<input
+            type="password"
+            v-model="password"
+            autocomplete="new-password"
+            :placeholder="
+              config.has_password ? '已保存，留空保持原值' : '输入密码'
+            "
+        /></label>
+        <label
+          >下载器保存目录<input
+            v-model="config.save_path"
+            aria-label="下载器保存目录"
+            placeholder="下载器所在机器的目录，不是本站Windows路径"
+        /></label>
+        <p>
+          账号密码与订阅凭据存入数据库，不回显到列表。请限制数据库访问并使用可信内网或HTTPS。
+        </p>
+        <div class="pt-actions">
+          <button class="primary" :disabled="busy">保存PT设置</button
+          ><button
+            type="button"
+            :disabled="busy || !config.enabled"
+            @click="
+              run(async () => {
+                await request('pt/test', 'POST', {});
+                notice = '下载器连接成功';
+              })
+            "
+          >
+            测试下载器连接
+          </button>
+        </div>
+      </form>
+      <template v-else-if="tab === 'feeds'">
+        <form @submit.prevent="run(saveFeed)">
+          <h2>{{ edit.id ? "编辑订阅" : "新增订阅" }}</h2>
+          <label
+            >订阅名称<input
+              v-model="edit.name"
+              required
+              maxlength="100" /></label
+          ><label
+            >订阅类型<select v-model="edit.kind">
+              <option value="rss">RSS</option>
+              <option value="torznab">Torznab搜索</option>
+            </select></label
+          >
+          <label
+            >完整订阅地址<input
+              type="password"
+              v-model="edit.url"
+              autocomplete="new-password"
+              :required="!edit.id"
+              :placeholder="
+                edit.id
+                  ? '留空保留已保存地址'
+                  : '可包含passkey或API key，不会回显'
+              "
+          /></label>
+          <label
+            >标题关键词<input
+              v-model="edit.keyword"
+              maxlength="200"
+              placeholder="留空显示全部；大小写不敏感的包含匹配"
+          /></label>
+          <label
+            >订阅周期（分钟）<input
+              type="number"
+              v-model.number="edit.interval_minutes"
+              min="15"
+              max="10080"
+              required /></label
+          ><label class="pt-check"
+            ><input type="checkbox" v-model="edit.enabled" />启用定期订阅</label
+          >
+          <label
+            >完成后扫描资源库<select v-model="edit.root_id">
+              <option value="">不自动入库</option>
+              <option v-for="r in roots" :key="r.id" :value="r.id">
+                {{ r.name }}
+              </option>
+            </select></label
+          >
+          <label
+            >下载器侧映射目录<input
+              v-model="edit.remote_path"
+              placeholder="例如 /downloads/comics，对应选中资源库根目录"
+          /></label>
+          <p>
+            下载器与本机路径不同时填写目录映射。仅当下载完成且映射后的内容实际存在于选中资源库内时，才创建只读扫描。不会复制、移动或整理下载文件。
+          </p>
+          <div class="pt-actions">
+            <button class="primary" :disabled="busy">保存订阅</button
+            ><button type="button" @click="choose()">清空编辑</button>
+          </div>
+        </form>
+        <article v-for="f in feeds" :key="f.id" class="pt-card">
+          <h3>{{ f.name }}</h3>
+          <p>
+            {{ f.kind.toUpperCase() }} ·
+            {{ f.enabled ? "定期订阅已启用" : "定期订阅未启用" }} ·
+            {{ f.interval_minutes }}分钟
+          </p>
+          <p>
+            关键词：{{ f.keyword || "全部" }} · 入库：{{
+              roots.find((r) => r.id === f.root_id)?.name || "未绑定"
+            }}
+          </p>
+          <p v-if="f.last_run_at">
+            上次读取：{{ new Date(f.last_run_at).toLocaleString("zh-CN") }}
+          </p>
+          <p v-if="f.last_error" role="alert">{{ f.last_error }}</p>
+          <div class="pt-actions">
+            <button @click="choose(f)">编辑订阅</button
+            ><button
+              :disabled="busy || !config.enabled"
+              @click="run(() => refresh(f.id))"
+            >
+              读取订阅
+            </button>
+          </div>
+        </article></template
+      >
+      <template v-else-if="!config.enabled"
+        ><p class="pt-card">
+          PT模块已关闭。开启后可查看候选资源及下载历史；已有外部任务不受影响。
+        </p></template
+      >
+      <template v-else-if="tab === 'items'">
+        <form
+          @submit.prevent="
+            run(async () => {
+              page = 1;
+              await loadItems();
+            })
+          "
+        >
+          <label
+            >来源站点与订阅<select v-model="feedFilter">
+              <option value="">全部站点</option>
+              <option v-for="f in feeds" :key="f.id" :value="f.id">
+                {{ f.name }}
+              </option>
+            </select></label
+          >
+          <label>筛选候选标题<input v-model="query" maxlength="200" /></label
+          ><button :disabled="busy">筛选候选</button>
+        </form>
+        <section
+          v-if="preview"
+          class="pt-card pt-preview"
+          role="dialog"
+          aria-label="确认下载"
+        >
+          <h2>确认下载</h2>
+          <strong>{{ preview.title }}</strong>
+          <p>下载器目录：{{ preview.save_path || "未配置" }}</p>
+          <p>
+            完成后扫描：{{
+              roots.find((r) => r.id === preview?.root_id)?.name || "不自动入库"
+            }}
+          </p>
+          <p>确认会向外部下载器提交任务，下载与做种由下载器管理。</p>
+          <div class="pt-actions">
+            <button :disabled="busy" @click="run(download)">确认提交下载</button
+            ><button @click="preview = null">取消下载确认</button>
+          </div>
+        </section>
+        <article v-for="i in items" :key="i.id" class="pt-card">
+          <h3>{{ i.title }}</h3>
+          <p>
+            {{ i.feed_name }} ·
+            {{
+              i.size_bytes
+                ? Math.round(i.size_bytes / 1024 / 1024) + " MiB"
+                : "大小未知"
+            }}
+          </p>
+          <p v-if="i.download_id">
+            {{ states[i.download_state || ""] || i.download_state }}
+          </p>
+          <button v-else :disabled="busy" @click="run(() => prepare(i))">
+            预览下载
+          </button>
+        </article>
+        <p v-if="!items.length">暂无匹配候选，请先读取订阅。</p>
+        <div class="pt-actions">
+          <button
+            :disabled="busy || page <= 1"
+            @click="
+              run(async () => {
+                page--;
+                await loadItems();
+              })
+            "
+          >
+            上一页候选</button
+          ><span>第{{ page }}页</span
+          ><button
+            :disabled="busy || !more"
+            @click="
+              run(async () => {
+                page++;
+                await loadItems();
+              })
+            "
+          >
+            下一页候选
+          </button>
+        </div></template
+      >
+      <template v-else-if="tab === 'jobs'">
+        <article v-for="j in jobs" :key="j.id" class="pt-card">
+          <h3>{{ j.title }}</h3>
+          <p>
+            {{ states[j.state] || j.state }} ·
+            {{ Math.round(j.progress * 100) }}%
+          </p>
+          <p>{{ j.note }}</p>
+          <p v-if="j.scan_task_id">扫描任务：{{ j.scan_task_id }}</p>
+          <div
+            v-if="!['imported', 'ignored'].includes(j.state)"
+            class="pt-actions"
+          >
+            <button :disabled="busy" @click="run(() => sync(j.id))">
+              同步任务</button
+            ><button :disabled="busy" @click="run(() => ignore(j.id))">
+              停止本地跟踪
+            </button>
+          </div>
+        </article>
+        <p v-if="!jobs.length">暂无下载任务。订阅读取不会自动下载。</p>
+        <div class="pt-actions">
+          <button
+            :disabled="busy || jobPage <= 1"
+            @click="
+              run(async () => {
+                jobPage--;
+                await loadJobs();
+              })
+            "
+          >
+            上一页下载</button
+          ><span>第{{ jobPage }}页</span
+          ><button
+            :disabled="busy || !jobMore"
+            @click="
+              run(async () => {
+                jobPage++;
+                await loadJobs();
+              })
+            "
+          >
+            下一页下载
+          </button>
+        </div></template
+      >
+    </template>
+  </div>
+</template>
+<style scoped>
+.pt-panel {
+  min-width: 0;
+}
+.pt-panel h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+.pt-panel h3 {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.pt-panel label {
+  margin: 14px 0;
+}
+.pt-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.pt-check input {
+  width: auto;
+}
+.pt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0;
+}
+.pt-panel button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--card);
+  color: var(--ink);
+}
+.pt-panel button.selected {
+  background: var(--accent);
+  color: var(--bg);
+}
+.pt-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  margin: 16px 0;
+  background: var(--card);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pt-preview {
+  border: 2px solid var(--accent);
+}
+.pt-panel form {
+  padding: 20px;
+  margin: 20px 0;
+}
+.pt-panel select {
+  max-width: 100%;
+}
+</style>

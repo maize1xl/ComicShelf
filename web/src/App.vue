@@ -23,6 +23,7 @@ import Personal from "./Personal.vue";
 import Account from "./Account.vue";
 import Management from "./Management.vue";
 import Integrations from "./Integrations.vue";
+import PT from "./PT.vue";
 import Users from "./Users.vue";
 import SSO from "./SSO.vue";
 import SecurityEvents from "./SecurityEvents.vue";
@@ -161,7 +162,7 @@ run(() => admin.load()).then(() => {
     >
       <span class="max-w-32 truncate">{{ admin.name }}</span
       ><LogOut :size="16" />退出</button
-    ><small v-else>v0.8.0</small>
+    ><small v-else>v0.9.0</small>
   </header>
   <main v-if="!admin.saved" class="auth">
     <section v-if="admin.page === 'loading'">
@@ -225,7 +226,9 @@ run(() => admin.load()).then(() => {
     v-else-if="draft && admin.canManage"
     class="panel"
     :class="{
-      'operations-panel': ['management', 'integrations'].includes(admin.page),
+      'operations-panel': ['management', 'integrations', 'pt'].includes(
+        admin.page,
+      ),
     }"
   >
     <aside>
@@ -272,6 +275,13 @@ run(() => admin.load()).then(() => {
         >
           MCP与开放接口
         </button>
+        <button
+          v-if="admin.isAdmin"
+          :class="{ selected: admin.page === 'pt' }"
+          @click="admin.page = 'pt'"
+        >
+          PT与订阅
+        </button>
         <template v-if="admin.isAdmin"
           ><button
             :class="{ selected: admin.page === 'users' }"
@@ -306,6 +316,7 @@ run(() => admin.load()).then(() => {
       <Integrations
         v-else-if="admin.page === 'integrations' && admin.isAdmin"
       />
+      <PT v-else-if="admin.page === 'pt' && admin.isAdmin" />
       <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
       <SecurityEvents v-else-if="admin.page === 'security' && admin.isAdmin" />
       <Libraries
@@ -388,7 +399,7 @@ run(() => admin.load()).then(() => {
           </div>
         </form>
         <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-          <ShieldCheck :size="17" />源文件只读 · v0.8.0 · 配置版本
+          <ShieldCheck :size="17" />源文件只读 · v0.9.0 · 配置版本
           {{ admin.saved.revision }}
         </p></template
       >

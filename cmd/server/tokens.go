@@ -96,7 +96,7 @@ func requiredTokenScope(path, method string) string {
 		return "personal:write"
 	case method == "POST" && (path == "/personal/lists" || path == "/personal/bookmarks"):
 		return "personal:write"
-	case read && (path == "/tasks" || path == "/tasks/events" || path == "/management"):
+	case read && (path == "/tasks" || path == "/tasks/events" || path == "/management" || path == "/pt/items" || path == "/pt/downloads"):
 		return "tasks:read"
 	case method == "POST" && (path == "/libraries/:id/scan" || path == "/libraries/:id/cancel" || path == "/tasks/:id/retry" || path == "/tasks/:id/cancel"):
 		return "scan:write"

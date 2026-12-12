@@ -99,7 +99,7 @@ func (a api) authorize(c *gin.Context) {
 	role := c.GetString("role")
 	path := strings.TrimPrefix(c.FullPath(), "/api/v1")
 	write := c.Request.Method != "GET"
-	adminOnly := path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
+	adminOnly := strings.HasPrefix(path, "/pt/") || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || path == "/history" || path == "/directories" || path == "/libraries" && write
 	if adminOnly && role != "admin" {
 		fail(c, 403, "需要系统管理员权限")
 		return

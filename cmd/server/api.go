@@ -61,7 +61,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		if !failed(c, pool.Ping(ctx)) {
-			c.JSON(200, gin.H{"status": "ok", "version": "0.8.0"})
+			c.JSON(200, gin.H{"status": "ok", "version": "0.9.0"})
 		}
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
@@ -76,7 +76,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 			return
 		}
 		timeout := 10 * time.Second
-		if strings.HasPrefix(c.FullPath(), "/api/v1/sources/") || strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") {
+		if strings.HasPrefix(c.FullPath(), "/api/v1/sources/") || strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") || strings.HasPrefix(c.FullPath(), "/api/v1/pt/") {
 			timeout = 30 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
@@ -96,6 +96,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	admin := v.Group("", a.authenticate, a.authorize, a.externalAudit)
 	a.accounts(admin)
 	a.integrations(admin)
+	a.pt(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)

@@ -34,6 +34,10 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 		switch path {
 		case "/shelf":
 			queries = []string{"q", "root", "author", "tag", "status", "format", "sort", "page", "size"}
+		case "/pt/items":
+			queries = []string{"q", "page", "feed"}
+		case "/pt/downloads":
+			queries = []string{"page"}
 		case "/tasks":
 			queries = []string{"state", "root", "page"}
 		case "/personal/items":
@@ -102,5 +106,5 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 		}
 		paths[normalized].(map[string]any)[strings.ToLower(r.Method)] = op
 	}
-	return map[string]any{"openapi": "3.1.0", "info": map[string]any{"title": "ComicShelf 开放API", "version": "0.8.0", "description": "仅描述支持Bearer令牌的业务接口。管理员先启用开放API；写入另需全局写入开关和对应scope。用户当前角色、资源库授权和令牌库范围取交集。HTTP仅允许本机，远程需HTTPS（或由本机反向代理终止TLS）。不开放账号管理、服务器目录、系统配置或原文件下载。MCP单独使用/mcp Streamable HTTP，不使用REST的X-ComicShelf头。"}, "servers": []any{map[string]string{"url": "/api/v1"}}, "security": []any{map[string]any{"bearerAuth": []string{}}}, "components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "bearerFormat": "ComicShelf access token"}}, "schemas": map[string]any{"Error": map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}}}}}, "paths": paths}
+	return map[string]any{"openapi": "3.1.0", "info": map[string]any{"title": "ComicShelf 开放API", "version": "0.9.0", "description": "仅描述支持Bearer令牌的业务接口。管理员先启用开放API；写入另需全局写入开关和对应scope。用户当前角色、资源库授权和令牌库范围取交集。HTTP仅允许本机，远程需HTTPS（或由本机反向代理终止TLS）。不开放账号管理、服务器目录、系统配置或原文件下载。MCP单独使用/mcp Streamable HTTP，不使用REST的X-ComicShelf头。"}, "servers": []any{map[string]string{"url": "/api/v1"}}, "security": []any{map[string]any{"bearerAuth": []string{}}}, "components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "bearerFormat": "ComicShelf access token"}}, "schemas": map[string]any{"Error": map[string]any{"type": "object", "required": []string{"error"}, "properties": map[string]any{"error": map[string]any{"type": "string"}}}}}, "paths": paths}
 }
