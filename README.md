@@ -50,6 +50,23 @@ git clone https://github.com/maize1xl/ComicShelf.git
 cd ComicShelf
 ```
 
+### 漫画目录映射
+
+直接在所用的 Compose 文件（`compose.yaml`、`compose.external.yaml` 或 `compose.image.yaml`；也可按需命名为 `docker-compose.yml`）中设置目录挂载，无需漫画路径环境变量：
+
+```yaml
+volumes:
+  - media_cache:/app/data
+  - type: bind
+    source: /srv/comics # 改为宿主机上已存在的漫画目录
+    target: /media
+    read_only: true
+    bind:
+      create_host_path: false
+```
+
+启动后，在页面 **资源库 → 添加目录** 中选择容器内的 `/media` 或其子目录。页面只能访问已挂载进容器的目录。需要多个宿主机目录时，可复制上述 `type: bind` 挂载项，使用不同的容器目标路径（例如 `/media/library-a`、`/media/library-b`），然后分别在页面添加。保留只读挂载；修改挂载后重新执行 `docker compose up -d`（使用其他文件名时添加对应 `-f` 参数）。
+
 ### 方式一：源码构建，使用自带 PostgreSQL
 
 在项目根目录新建 `.env`，替换示例值：
@@ -57,7 +74,6 @@ cd ComicShelf
 ```dotenv
 COMICSHELF_DB_PASSWORD=REPLACE_WITH_RANDOM_HEX_PASSWORD
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
 数据库密码建议使用随机十六进制字符串，避免连接 URL 中特殊字符的转义问题。`.env` 已被 Git 忽略，不能提交真实凭据。
@@ -77,7 +93,6 @@ docker compose logs --tail=100 comicshelf
 ```dotenv
 COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
 ```bash
@@ -90,13 +105,12 @@ docker compose -f compose.external.yaml up -d --build
 
 仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。`maize1xl/comicshelf:0.12.1` 和 `maize1xl/comicshelf:latest` 已发布到 Docker Hub，支持 Linux AMD64 和 ARM64。
 
-在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.12.1`，同时配置外部数据库、初始化密钥和漫画目录：
+在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.12.1`，同时配置外部数据库和初始化密钥；漫画目录直接在 `compose.image.yaml` 中映射：
 
 ```dotenv
 COMICSHELF_IMAGE=maize1xl/comicshelf:0.12.1
 COMICSHELF_DATABASE_URL=postgres://comicshelf:URL_ENCODED_PASSWORD@db.example.com:5432/comicshelf?sslmode=require
 COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-COMICSHELF_MEDIA_PATH=/srv/comics
 ```
 
 ```bash

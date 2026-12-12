@@ -28,7 +28,7 @@ services:
     volumes:
       - media_cache:/app/data
       - type: bind
-        source: ${COMICSHELF_MEDIA_PATH:?Set an existing comic source directory}
+        source: /srv/comics # 改为宿主机上已存在的漫画目录
         target: /media
         read_only: true
         bind:
