@@ -569,34 +569,37 @@ body:has(.app-layout) {
     flex-shrink: 0;
   }
 }
-/* Character decoration stays outside the interactive content area. */
-.app-content::after {
-  content: "";
-  display: block;
-  height: 260px;
-  margin-top: 24px;
-  background: url("./character.webp") right bottom / auto 100% no-repeat;
-  pointer-events: none;
+/* One viewport-sized backdrop, independent of page length and content flow. */
+.app-layout {
+  isolation: isolate;
 }
-@media (min-width: 1280px) {
-  .app-content {
-    padding-right: 250px;
-  }
-  .app-content::after {
-    position: fixed;
-    right: 16px;
-    bottom: 12px;
-    width: 220px;
-    height: min(560px, 70dvh);
-    margin: 0;
-    background-position: center bottom;
-    background-size: contain;
-  }
+.app-background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  background-size: auto 100%;
+  opacity: 0.35;
+}
+.app-background.custom-background {
+  background-position: center;
+  background-size: cover;
+}
+.app-content {
+  position: relative;
+}
+.app-content :is(form, section, aside) {
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+}
+.app-sidebar,
+.app-topbar {
+  background: color-mix(in srgb, var(--card) 92%, transparent);
 }
 @media (max-width: 600px) {
-  .app-content::after {
-    height: 220px;
-    margin-top: 20px;
+  .app-background {
+    background-position: 60% bottom;
   }
 }
 /* Shared fields: keep native keyboard/picker behavior across every page. */

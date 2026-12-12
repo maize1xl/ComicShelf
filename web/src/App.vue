@@ -71,6 +71,8 @@ function toggleTheme() {
   if (draft.value) draft.value.theme = dark ? "light" : "dark";
 }
 import AppShell from "./AppShell.vue";
+import BackgroundSettings from "./BackgroundSettings.vue";
+import defaultBackground from "./character.webp";
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
   LibraryBig,
@@ -190,6 +192,17 @@ run(() => admin.load()).then(() => {
 </script>
 <template>
   <div :class="{ 'app-layout': admin.saved }">
+    <div
+      v-if="admin.saved"
+      class="app-background"
+      :class="{ 'custom-background': admin.background.custom }"
+      aria-hidden="true"
+      :style="{
+        backgroundImage: `url('${admin.background.custom ? '/api/v1/appearance/background/image?v=' + admin.background.revision : defaultBackground}')`,
+        opacity:
+          (admin.backgroundPreviewOpacity ?? admin.background.opacity) / 100,
+      }"
+    ></div>
     <AppShell
       v-if="admin.saved"
       @navigate="navigatePage"
@@ -216,7 +229,7 @@ run(() => admin.load()).then(() => {
       >
         <span class="max-w-32 truncate">{{ admin.name }}</span
         ><LogOut :size="16" />退出</button
-      ><small v-else>v0.12.0</small>
+      ><small v-else>v0.12.1</small>
     </header>
     <div
       id="main-content"
@@ -322,6 +335,7 @@ run(() => admin.load()).then(() => {
           <template v-else-if="admin.page === 'settings'"
             ><h1>系统设置</h1>
             <p>设置管理中心的站点名称和外观。</p>
+            <BackgroundSettings />
             <form @submit.prevent="run(save)">
               <label
                 >站点名称<input
@@ -400,7 +414,7 @@ run(() => admin.load()).then(() => {
               </div>
             </form>
             <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-              <ShieldCheck :size="17" />源文件只读 · v0.12.0 · 配置版本
+              <ShieldCheck :size="17" />源文件只读 · v0.12.1 · 配置版本
               {{ admin.saved.revision }}
             </p></template
           >

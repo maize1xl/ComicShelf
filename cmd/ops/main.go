@@ -81,7 +81,7 @@ func takeBackup(ctx context.Context, raw, key, bin, output string) error {
 	}
 	defer c.Close(context.Background())
 	var version int
-	if err = c.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil || version < 1 || version > 13 {
+	if err = c.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil || version < 1 || version > 15 {
 		return errors.New("source is not a supported ComicShelf database")
 	}
 	if _, err = os.Lstat(output); err == nil || !os.IsNotExist(err) {

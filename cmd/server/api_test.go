@@ -107,6 +107,9 @@ func TestFoundation(t *testing.T) {
 	check("GET", "/health", "", 200)
 	const api = "/api/v1/"
 	check("POST", api+"personal/records/delete", `{"kind":"reading","items":[]}`, 401)
+	check("GET", api+"appearance/background", "", 401)
+	check("GET", api+"appearance/background/image", "", 401)
+	check("PUT", api+"settings/background", `{}`, 401)
 	check("GET", api+"account/avatar", "", 401)
 	check("PUT", api+"account/avatar", `{}`, 401)
 	check("GET", api+"personal", "", 401)
@@ -156,6 +159,7 @@ func TestFoundation(t *testing.T) {
 	if err = p.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 || winner < 0 {
 		t.Fatal("administrator race")
 	}
+	testBackground(t, check)
 	testLibraries(t, check)
 	testShelf(t, p, check)
 	testReader(t, p, check)
@@ -202,6 +206,10 @@ func TestFoundation(t *testing.T) {
 	}
 	h = router(again, "")
 	cookie = check("POST", api+"login", creds(winner), 204).Result().Cookies()[0]
+	background := check("GET", api+"appearance/background", "", 200).Body.String()
+	if !strings.Contains(background, `"opacity":35`) || !strings.Contains(background, `"custom":true`) {
+		t.Fatal("background lost after reconnect")
+	}
 	got := check("GET", api+"settings", "", 200).Body.String()
 	if !strings.Contains(got, "云间书架") || !strings.Contains(got, `"theme":"dark"`) || !strings.Contains(got, `"show_status":false`) {
 		t.Fatal("settings lost")

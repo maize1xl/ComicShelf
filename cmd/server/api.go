@@ -76,6 +76,9 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 		if c.Request.Method == "PUT" && (strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") || c.FullPath() == "/api/v1/account/avatar") {
 			limit = 3 << 20
 		}
+		if c.Request.Method == "PUT" && c.FullPath() == "/api/v1/settings/background" {
+			limit = 12 << 20
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		if c.Request.Method != "GET" && (c.GetHeader("X-ComicShelf") != "1" || c.ContentType() != "application/json") {
 			fail(c, 403, "请求格式无效")
@@ -102,6 +105,7 @@ func router(pool *pgxpool.Pool, key string) http.Handler {
 	admin := v.Group("", a.authenticate, a.authorize, a.externalAudit)
 	a.accounts(admin)
 	a.avatars(admin)
+	a.backgrounds(admin)
 	a.integrations(admin)
 	a.pt(admin)
 	a.cacheManagement(admin)

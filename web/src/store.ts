@@ -53,6 +53,8 @@ export const useAdmin = defineStore("admin", {
     id: "",
     displayName: "",
     avatarVersion: "",
+    background: { revision: 1, custom: false, opacity: 35 },
+    backgroundPreviewOpacity: null as number | null,
     oidcEnabled: false,
     autoLogin: false,
     saved: null as Settings | null,
@@ -83,6 +85,11 @@ export const useAdmin = defineStore("admin", {
         this.saved = await request<Settings>(
           this.role === "admin" ? "settings" : "appearance",
         );
+        this.background = await request<{
+          revision: number;
+          custom: boolean;
+          opacity: number;
+        }>("appearance/background");
         if (this.page !== "settings" || this.role !== "admin")
           this.page =
             location.hash === "#personal"

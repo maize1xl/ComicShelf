@@ -57,8 +57,13 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 		return w
 	}
 	newSession(reader)
+	call("GET", "/appearance/background", "", 200)
+	call("GET", "/appearance/background/image", "", 200)
+	call("PUT", "/settings/background", `{"remove":true,"revision":5}`, 403)
 	testAvatar(t, call)
 	newSession(librarian)
+	call("GET", "/appearance/background", "", 200)
+	call("PUT", "/settings/background", `{"remove":true,"revision":5}`, 403)
 	call("GET", "/account/avatar", "", 404)
 	newSession(reader)
 	call("GET", "/account/avatar", "", 200)
