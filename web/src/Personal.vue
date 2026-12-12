@@ -52,7 +52,6 @@ const admin = useAdmin(),
   busy = ref(false);
 const tabs = [
   ["reading", "继续阅读"],
-  ["unread", "未读卷册"],
   ["completed", "已读卷册"],
   ["favorites", "我的收藏"],
   ["list", "个人书单"],
