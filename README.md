@@ -241,6 +241,10 @@ go vet ./...
 2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN` 两个 Secrets。用户名是用于登录的账号，令牌不能写入源码或工作流明文。
 3. 在 **Actions → Test and Docker image → Run workflow** 中勾选 `publish`，填写 Docker Hub 用户或组织命名空间。
 4. 流程先通过测试，再构建并推送 `<namespace>/comicshelf:<版本>` 与 `latest`；版本读取自 `web/package.json`。在运行摘要中查看实际发布状态和镜像摘要。
+5. 镜像推送成功后，自动创建指向本次构建提交的 Git tag（例如 `v0.12.1`），并同步对应的 [GitHub Release](https://github.com/maize1xl/ComicShelf/releases)，包含镜像地址、双架构说明、摘要、拉取命令和构建记录。普通 push/PR 构建不会创建 tag 或 Release。
+6. 已有同名 tag 指向其他提交时，发布会在镜像构建推送前停止，请先递增版本号。相同提交重跑会更新 Release 的镜像信息区，保留其他手写说明，不移动已有 tag。带预发布后缀的版本会标为 prerelease。
+
+`main` 通过分支保护管理：修改走 Pull Request，合并前需通过 `test` 和 `image` 检查并与最新主分支保持同步，解决所有评审讨论；禁止强推和删除，管理员同样遵守。单人维护不强制额外审批。
 
 v0.12.1 已通过云端前端构建、PostgreSQL 集成测试、Go 测试与 vet，以及双架构镜像构建和 Docker Hub 推送，见[成功发布记录](https://github.com/maize1xl/ComicShelf/actions/runs/48995427538)。已通过匿名 Registry 请求确认 `0.12.1` 和 `latest` 均包含 AMD64/ARM64，且指向相同镜像清单。
 

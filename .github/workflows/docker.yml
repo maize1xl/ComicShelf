@@ -67,6 +67,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - name: Read version and validate publishing configuration
@@ -92,6 +96,14 @@ jobs:
           else
             echo 'image=comicshelf-build-check' >> "$GITHUB_OUTPUT"
           fi
+      - name: Check existing version tag before publishing
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        uses: actions/github-script@v7
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        with:
+          script: |
+            await require('./.github/release.cjs')({ github, context, core, mode: 'validate' });
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Log in to Docker Hub
@@ -129,3 +141,23 @@ jobs:
           echo "Platforms: linux/amd64, linux/arm64" >> "$GITHUB_STEP_SUMMARY"
           echo "Published to Docker Hub: $PUBLISHED" >> "$GITHUB_STEP_SUMMARY"
           echo "Digest: $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Sync GitHub Release
+    needs: image
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create version tag and synchronize release
+        uses: actions/github-script@v7
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        with:
+          script: |
+            await require('./.github/release.cjs')({ github, context, core });
