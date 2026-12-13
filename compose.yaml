@@ -2,9 +2,10 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: ${DB_POSTGRESQL_USERNAME:-comicshelf}
-      POSTGRES_DB: ${DB_POSTGRESQL_DATABASE:-comicshelf}
-      POSTGRES_PASSWORD: ${DB_POSTGRESQL_PASSWORD:?Set the database password}
+      # 只修改引号内的值。应用自动复用这三项，已有数据卷请填写原账号和密码。
+      POSTGRES_USER: &pg_user "comicshelf"
+      POSTGRES_DB: &pg_database "comicshelf"
+      POSTGRES_PASSWORD: &pg_password "" # 必填，$ 写成 $$
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,13 +23,14 @@ services:
       DB_TYPE: postgresql
       DB_POSTGRESQL_HOST: postgres
       DB_POSTGRESQL_PORT: "5432"
-      DB_POSTGRESQL_DATABASE: ${DB_POSTGRESQL_DATABASE:-comicshelf}
-      DB_POSTGRESQL_USERNAME: ${DB_POSTGRESQL_USERNAME:-comicshelf}
-      DB_POSTGRESQL_PASSWORD: ${DB_POSTGRESQL_PASSWORD:?Set the database password}
-      CACHE_BACKEND_TYPE: ${CACHE_BACKEND_TYPE:-memory}
-      CACHE_BACKEND_URL: ${CACHE_BACKEND_URL:-}
-      COMICSHELF_SETUP_KEY: ${COMICSHELF_SETUP_KEY:-}
-      COMICSHELF_TRUSTED_PROXIES: ${COMICSHELF_TRUSTED_PROXIES:-}
+      DB_POSTGRESQL_DATABASE: *pg_database
+      DB_POSTGRESQL_USERNAME: *pg_user
+      DB_POSTGRESQL_PASSWORD: *pg_password
+      # 直接启用 Redis 时将下两项分别改成 "redis" 和 "redis://:PASSWORD@redis.example.com:6379/1"。
+      CACHE_BACKEND_TYPE: "memory"
+      CACHE_BACKEND_URL: ""
+      COMICSHELF_SETUP_KEY: "" # 首次启动填写至少 16 字节的随机密钥
+      COMICSHELF_TRUSTED_PROXIES: ""
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true

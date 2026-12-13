@@ -67,16 +67,31 @@ volumes:
 
 启动后，在页面 **资源库 → 添加目录** 中选择容器内的 `/media` 或其子目录。页面只能访问已挂载进容器的目录。需要多个宿主机目录时，可复制上述 `type: bind` 挂载项，使用不同的容器目标路径（例如 `/media/library-a`、`/media/library-b`），然后分别在页面添加。保留只读挂载；修改挂载后重新执行 `docker compose up -d`（使用其他文件名时添加对应 `-f` 参数）。
 
-### 方式一：源码构建，使用自带 PostgreSQL
+### 单文件部署，直接填写 PostgreSQL 和 Redis
 
-在项目根目录新建 `.env`，替换示例值：
+已有外部 PostgreSQL 时，将 [docker-compose.yml](docker-compose.yml) 下载到部署目录。直接编辑其中的 `environment` 和漫画目录 `source`，所有参数均在这一份文件中填写。模板使用已发布的 `latest` 镜像，也可将 `image` 改为指定的已发布版本。此模板不创建数据库或 Redis 服务。
 
-```dotenv
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
+- 填写 `DB_POSTGRESQL_HOST`、`DB_POSTGRESQL_PORT`、`DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME` 和 `DB_POSTGRESQL_PASSWORD`。主机地址应在容器内可达。密码中的 `$` 写成 `$$`。
+- 首次启动填写 `COMICSHELF_SETUP_KEY`，使用至少 16 字节的随机密钥。请限制配置文件的读取权限，避免提交或分享含凭据的副本。
+- 默认 `CACHE_BACKEND_TYPE: "memory"`，Redis 地址留空即可。启用外部 Redis 时，将以下两行替换到原位置。密码中的 `@`、`#`、`$` 等字符分别写成 `%40`、`%23`、`%24`。
+
+```yaml
+      CACHE_BACKEND_TYPE: "redis"
+      CACHE_BACKEND_URL: "redis://:PASSWORD@redis.example.com:6379/1"
 ```
 
-数据库名和用户名默认均为 `comicshelf`，可用 `DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME` 覆盖。密码作为独立字段读取，不需要手动 URL 编码；在 Compose YAML 中直接填写时请正确引用，含 `$` 时按 Compose 规则转义。`.env` 已被 Git 忽略，不能提交真实凭据。
+在配置文件所在目录执行以下命令。显式指定文件可以避免仓库中的 `compose.yaml` 被优先加载。
+
+```bash
+docker compose -f docker-compose.yml config --quiet
+docker compose -f docker-compose.yml up -d
+```
+
+**旧部署升级前**，请把原来的数据库、缓存、镜像标签和代理配置填入所选 Compose 文件。新模板直接读取文件中的值，原有同名环境变量不会覆盖这些值。保留原部署目录、项目名和持久卷，避免误连空库。需要在 Git 工作区配置时，可复制为已忽略的 `docker-compose.local.yml` 并用 `-f docker-compose.local.yml` 启动。
+
+### 方式一：源码构建，使用自带 PostgreSQL
+
+在 `compose.yaml` 中填写 `POSTGRES_PASSWORD` 和首次启动用的 `COMICSHELF_SETUP_KEY`。保留 `&pg_user`、`&pg_database` 和 `&pg_password`，只修改锚点后的引号内容。应用会复用同一组账号、库名和密码。已有 PostgreSQL 数据卷的密码不会随模板修改而自动变更。
 
 ```bash
 docker compose up -d --build
@@ -88,17 +103,7 @@ docker compose logs --tail=100 comicshelf
 
 ### 方式二：源码构建，连接外部 PostgreSQL
 
-提前创建空数据库和专用账号，赋予连接、建表及后续迁移所需权限。在 `.env` 中配置：
-
-```dotenv
-DB_TYPE=postgresql
-DB_POSTGRESQL_HOST=db.example.com
-DB_POSTGRESQL_PORT=5432
-DB_POSTGRESQL_DATABASE=comicshelf
-DB_POSTGRESQL_USERNAME=comicshelf
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-```
+首次部署时提前创建数据库和专用账号，赋予连接、建表及迁移所需权限。直接在 `compose.external.yaml` 的 `environment` 中填写数据库、缓存和初始化密钥，参数与单文件部署相同。
 
 ```bash
 docker compose -f compose.external.yaml up -d --build
@@ -112,18 +117,7 @@ v0.15.0 仅支持 PostgreSQL。MySQL 支持暂缓，后续版本待定。设置 
 
 仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。镜像支持 Linux AMD64 和 ARM64；标签可用状态以 [GitHub Releases](https://github.com/maize1xl/ComicShelf/releases) 和 Docker Hub 为准。以下新数据库参数与 Redis 配置需使用 **v0.13.0 或更新版本**，旧版镜像不识别这些参数。
 
-在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.13.0`，同时配置外部数据库和初始化密钥；漫画目录直接在 `compose.image.yaml` 中映射：
-
-```dotenv
-COMICSHELF_IMAGE=maize1xl/comicshelf:0.13.0
-DB_TYPE=postgresql
-DB_POSTGRESQL_HOST=db.example.com
-DB_POSTGRESQL_PORT=5432
-DB_POSTGRESQL_DATABASE=comicshelf
-DB_POSTGRESQL_USERNAME=comicshelf
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-```
+沿用 `compose.image.yaml` 的部署可直接在该文件中填写镜像 `image`、数据库、缓存、初始化密钥和漫画目录，配置与 `docker-compose.yml` 一致。
 
 ```bash
 docker compose -f compose.image.yaml pull
@@ -135,7 +129,7 @@ docker compose -f compose.image.yaml logs --tail=100 comicshelf
 也可先单独拉取镜像：
 
 ```bash
-docker pull maize1xl/comicshelf:0.13.0
+docker pull maize1xl/comicshelf:latest
 ```
 
 镜像标签列表：[Docker Hub · maize1xl/comicshelf](https://hub.docker.com/r/maize1xl/comicshelf/tags)。镜像仍需 PostgreSQL 和漫画目录等运行配置，完整启动请使用上面的 Compose 方式。
@@ -308,11 +302,11 @@ $env:COMICSHELF_SETUP_KEY = 'REPLACE_WITH_RANDOM_SETUP_KEY'
 
 ### 可选 Redis 缓存
 
-默认 `CACHE_BACKEND_TYPE=memory`，不需要 Redis。使用外部 Redis 时，在 `.env` 或 Compose 的 `environment` 中配置：
+默认使用本机内存。使用外部 Redis 时，直接修改 Compose 文件 `environment` 下的两项。
 
-```dotenv
-CACHE_BACKEND_TYPE=redis
-CACHE_BACKEND_URL=redis://:YOUR_PASSWORD@redis:6379/1
+```yaml
+      CACHE_BACKEND_TYPE: "redis"
+      CACHE_BACKEND_URL: "redis://:YOUR_PASSWORD@redis:6379/1"
 ```
 
 `redis` 主机名需要能在应用所在的 Docker 网络解析；Redis URL 内的密码特殊字符需 URL 编码。Redis 作为共享图片缓存层，保留本机内存和磁盘缓存，鉴权仍由应用完成。连接失败时短超时回退并暂停重试 30 秒，不阻断阅读。Redis 图片条目最多 8 MiB、保留 24 小时，较大的图片走本机缓存；Redis 实例的总容量与淘汰策略由 Redis 管理员配置。

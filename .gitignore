@@ -4,6 +4,7 @@
 .*.ref/
 *.xlsx
 .env*
+/docker-compose.local.yml
 web/node_modules/
 cmd/media/node_modules/
 web/dist/

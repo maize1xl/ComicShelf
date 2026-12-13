@@ -1,0 +1,50 @@
+# 直接填写下方配置。请在部署目录中编辑，不要提交含真实凭据的文件。
+# 启动命令为 docker compose -f docker-compose.yml up -d
+services:
+  comicshelf:
+    image: maize1xl/comicshelf:latest # 生产部署建议指定已发布的版本号
+    environment:
+      # 外部 PostgreSQL。填写容器能访问的主机名或 IP。
+      DB_TYPE: "postgresql"
+      DB_POSTGRESQL_HOST: "db.example.com"
+      DB_POSTGRESQL_PORT: "5432"
+      DB_POSTGRESQL_DATABASE: "comicshelf"
+      DB_POSTGRESQL_USERNAME: "comicshelf"
+      DB_POSTGRESQL_PASSWORD: "" # 必填，直接填写密码，$ 写成 $$
+
+      # 默认使用内存。启用外部 Redis 时改为 redis，并填写下方地址。
+      # 密码认证示例 redis://:PASSWORD@redis.example.com:6379/1
+      # ACL 及 TLS 示例 rediss://USERNAME:PASSWORD@redis.example.com:6379/1
+      # 用户名和密码中的特殊字符需要 URL 编码。
+      CACHE_BACKEND_TYPE: "memory"
+      CACHE_BACKEND_URL: ""
+
+      COMICSHELF_SETUP_KEY: "" # 首次启动填写至少 16 字节的随机密钥
+      COMICSHELF_TRUSTED_PROXIES: ""
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    volumes:
+      - media_cache:/app/data
+      - type: bind
+        source: /srv/comics # 改为已存在的宿主机漫画目录
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    init: true
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+volumes:
+  media_cache:

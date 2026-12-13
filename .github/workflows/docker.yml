@@ -58,6 +58,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Validate standalone Compose files
+        run: |
+          for config in docker-compose.yml compose.yaml compose.external.yaml compose.image.yaml; do
+            docker compose -f "$config" config --quiet
+          done
       - name: Build UI and install media dependencies
         run: |
           npm ci --prefix web
