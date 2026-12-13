@@ -21,6 +21,7 @@ import {
   Pause,
 } from "lucide-vue-next";
 import { ApiError, request, useAdmin } from "./store";
+import BookText from "./BookText.vue";
 const props = defineProps<{
   bookId: string;
   sourceId?: string;
@@ -673,6 +674,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="settings" class="reader-panel">
         <h2>阅读设置</h2>
+        <BookText v-if="manifest && !isEPUB" :key="manifest.source.id" :id="manifest.source.id" :version="manifest.source.media_version" :page="page" @jump="go" />
         <button :disabled="personalBusy" @click="saveDefaults">
           将当前设置作为默认
         </button>

@@ -1,7 +1,13 @@
 {
   "dependencies": {
     "@napi-rs/canvas": "0.1.88",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/chi_tra": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/jpn": "1.0.0",
+    "@tesseract.js-data/jpn_vert": "1.0.0",
     "pdfjs-dist": "5.4.624",
-    "sharp": "0.34.5"
+    "sharp": "0.34.5",
+    "tesseract.js": "6.0.1"
   }
 }
