@@ -32,6 +32,7 @@ type Task = {
     issues?: number;
     pages?: number;
     reused?: number;
+    cleaned?: number;
     scan_ms?: number;
   };
 };
@@ -429,6 +430,7 @@ onUnmounted(() => {
           {{ t.result.sources }} 个来源 · {{ t.result.pages }} 页 ·
           {{ t.result.issues }} 项待复核 · 复用 {{ t.result.reused }} 个来源 ·
           {{ ((t.result.scan_ms || 0) / 1000).toFixed(2) }} 秒
+          <span v-if="t.result.cleaned"> · 已清理 {{ t.result.cleaned }} 条缺失记录</span>
         </p>
         <small v-if="t.started_at"
           >开始 {{ time(t.started_at) }} · 结束

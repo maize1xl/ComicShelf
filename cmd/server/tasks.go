@@ -52,6 +52,20 @@ func (a api) enqueueScan(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
+	if c.Query("cleanup") == "missing" {
+		if c.GetString("role") != "admin" || c.GetBool("token") {
+			fail(c, 403, "仅系统管理员可清理缺失记录")
+			return
+		}
+		if !created {
+			fail(c, 409, "该目录正在扫描，请完成后再清理")
+			return
+		}
+		_, e = tx.Exec(ctx, `UPDATE scan_tasks SET cleanup_missing=true WHERE id=$1::uuid`, id)
+		if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "task.cleanup_missing", id)) {
+			return
+		}
+	}
 	var state string
 	e = tx.QueryRow(ctx, `SELECT state FROM scan_tasks WHERE id=$1::uuid`, id).Scan(&state)
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
@@ -161,7 +175,7 @@ func (a api) listTasks(c *gin.Context) {
 	}
 }
 func (a api) management(c *gin.Context) {
-	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text,l.name,r.root_path AS path,r.status,r.scan_note,r.scanned_at,count(s.id) FILTER(WHERE NOT s.missing) AS sources,count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,count(s.id) FILTER(WHERE s.missing) AS missing,coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY r.id,l.name ORDER BY l.name,r.root_path`)
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text,l.name,r.root_path AS path,r.status,r.scan_note,r.scanned_at,count(s.id) FILTER(WHERE NOT s.missing) AS sources,count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY r.id,l.name ORDER BY l.name,r.root_path`)
 	if failed(c, e) {
 		return
 	}
@@ -179,7 +193,7 @@ func (a api) management(c *gin.Context) {
 	}
 }
 func (a api) listSchedules(c *gin.Context) {
-	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,coalesce(s.hide_missing,true) AS hide_missing,coalesce(s.auto_cleanup,false) AS auto_cleanup,coalesce(s.retention_days,0) AS retention_days,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
 	if failed(c, e) {
 		return
 	}
@@ -192,6 +206,9 @@ func (a api) saveSchedule(c *gin.Context) {
 	var in struct {
 		Enabled  bool  `json:"enabled"`
 		Minutes  int   `json:"interval_minutes"`
+		Hide     *bool `json:"hide_missing"`
+		Cleanup  *bool `json:"auto_cleanup"`
+		Days     *int  `json:"retention_days"`
 		Revision int64 `json:"revision"`
 	}
 	if c.ShouldBindJSON(&in) != nil || in.Minutes < 15 || in.Minutes > 10080 || in.Revision < 0 {
@@ -207,11 +224,22 @@ func (a api) saveSchedule(c *gin.Context) {
 	if failed(c, taskLock(ctx, tx)) {
 		return
 	}
+	if (in.Cleanup != nil || in.Days != nil) && (c.GetString("role") != "admin" || c.GetBool("token")) {
+		fail(c, 403, "仅系统管理员可配置缺失清理")
+		return
+	}
+	if in.Days != nil && *in.Days != 0 && *in.Days != 7 && *in.Days != 30 && *in.Days != 90 {
+		fail(c, 400, "保留时间仅支持永久、7、30 或 90 天")
+		return
+	}
 	_, e = tx.Exec(ctx, `INSERT INTO scan_schedules(root_id) VALUES($1::uuid) ON CONFLICT DO NOTHING`, c.Param("id"))
 	if failed(c, e) {
 		return
 	}
-	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),next_run_at=CASE WHEN $2 THEN now()+make_interval(mins=>$3) ELSE NULL END WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision)
+	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),
+ hide_missing=coalesce($5,hide_missing),auto_cleanup=coalesce($6,auto_cleanup),retention_days=coalesce($7,retention_days),
+ next_run_at=CASE WHEN NOT $2 THEN NULL WHEN enabled AND interval_minutes=$3 THEN next_run_at ELSE now()+make_interval(mins=>$3) END
+ WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision, in.Hide, in.Cleanup, in.Days)
 	if failed(c, e) {
 		return
 	}

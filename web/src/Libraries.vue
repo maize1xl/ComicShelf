@@ -32,11 +32,15 @@ type Source = {
   parts: number;
   issue: string;
   missing: boolean;
+  missing_since: string | null;
 };
 type Schedule = {
   root_id: string;
   enabled: boolean;
   interval_minutes: number;
+  hide_missing: boolean;
+  auto_cleanup: boolean;
+  retention_days: number;
   revision: number;
   next_run_at: string | null;
   last_enqueued_at: string | null;
@@ -68,6 +72,11 @@ async function saveSchedule() {
   await request(`schedules/${draft.root_id}`, "PUT", {
     enabled: draft.enabled,
     interval_minutes: draft.interval_minutes,
+    hide_missing: draft.hide_missing,
+    ...(admin.isAdmin ? {
+      auto_cleanup: draft.auto_cleanup,
+      retention_days: draft.retention_days,
+    } : {}),
     revision: draft.revision,
   });
   scheduleDraft.value = null;
@@ -153,8 +162,14 @@ async function create() {
   adding.value = false;
   await load();
 }
-async function scan(id: string) {
-  await request(`libraries/${id}/scan`, "POST", {});
+function confirmCleanup(root: Library) {
+  if (window.confirm(`重新扫描「${root.name}」并清理仍缺失的 ${root.missing} 条记录？\n本次忽略保留期限。不会删除漫画文件、收藏、书签或阅读进度。`)) {
+    void act(() => scan(root.id, true));
+  }
+}
+async function scan(id: string, cleanup = false) {
+  await request(`libraries/${id}/scan${cleanup ? '?cleanup=missing' : ''}`, "POST", {});
+  scheduleNotice.value = cleanup ? "已提交复核扫描，成功后清理仍然缺失的记录。" : "";
   active.value = id;
   sources.value = [];
   filter.value = "";
@@ -326,6 +341,25 @@ act(load);
             scheduleTime(scheduleMap[r.id]?.last_enqueued_at)
           }}（北京时间）</small
         >
+        <h3 class="mt-4 font-semibold">缺失文件处理</h3>
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.hide_missing" :disabled="busy" />自动隐藏缺失漫画
+        </label>
+        <p>扫描后隐藏缺失卷册。整部作品都缺失时从书架隐藏。全局搜索始终只显示有文件的作品。</p>
+        <template v-if="admin.isAdmin">
+          <label class="schedule-toggle">
+            <input type="checkbox" v-model="scheduleDraft.auto_cleanup" :disabled="busy"
+              @change="scheduleDraft.auto_cleanup && !scheduleDraft.retention_days && (scheduleDraft.retention_days = 30)" />自动清理缺失记录
+          </label>
+          <label>缺失记录保留时间
+            <select v-model.number="scheduleDraft.retention_days" :disabled="busy || !scheduleDraft.auto_cleanup"
+              @change="!scheduleDraft.retention_days && (scheduleDraft.auto_cleanup = false)">
+              <option :value="0">永久保留</option>
+              <option v-for="days in [7, 30, 90]" :key="days" :value="days">{{ days }} 天</option>
+            </select>
+          </label>
+          <p>从首次发现缺失起计时，到期后在下一次成功扫描时清理。目录为空、离线或扫描失败时保留索引。清理不删除文件、收藏、书签或阅读进度。</p>
+        </template>
         <div class="schedule-buttons">
           <button class="primary" :disabled="busy">保存设置</button
           ><button type="button" :disabled="busy" @click="scheduleDraft = null">
@@ -333,6 +367,10 @@ act(load);
           </button>
         </div>
       </form>
+      <div v-if="admin.isAdmin && r.missing > 0" class="action-row mt-3">
+        <button type="button" :disabled="busy || ['running','queued'].includes(r.status)"
+          @click="confirmCleanup(r)">复核并清理缺失记录（{{ r.missing }}）</button>
+      </div>
     </div>
     <div v-if="active === r.id && r.status !== 'running'" class="mt-6">
       <label v-if="mode !== 'series'" class="flex items-center gap-2"
@@ -410,7 +448,7 @@ act(load);
             {{
               s.format === "EPUB" ? s.parts + " 个书脊条目" : s.pages + " 页"
             }}
-            {{ s.missing ? " · 缺失" : "" }} {{ s.issue }}
+            <span v-if="s.missing"> · 缺失于 {{ scheduleTime(s.missing_since) }}</span> {{ s.issue }}
           </p>
         </article>
       </div>

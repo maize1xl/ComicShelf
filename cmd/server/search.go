@@ -65,13 +65,13 @@ func (a api) search(g *gin.RouterGroup) {
 			c.JSON(200, gin.H{"items": []any{}, "total": 0})
 			return
 		}
-		where := ` WHERE t.merged_into IS NULL AND ` + scopeSQL(c, "t.root_id") + ` AND EXISTS(SELECT FROM unnest($1::text[]) term WHERE strpos(lower(normalize(t.title||' '||t.chinese_title||' '||t.author||' '||array_to_string(t.aliases,' ')||' '||array_to_string(t.tags,' '),NFKC)),term)>0 OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND strpos(lower(normalize(s.relative_path,NFKC)),term)>0))`
+		where := ` WHERE t.merged_into IS NULL AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing) AND ` + scopeSQL(c, "t.root_id") + ` AND EXISTS(SELECT FROM unnest($1::text[]) term WHERE strpos(lower(normalize(t.title||' '||t.chinese_title||' '||t.author||' '||array_to_string(t.aliases,' ')||' '||array_to_string(t.tags,' '),NFKC)),term)>0 OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing AND strpos(lower(normalize(s.relative_path,NFKC)),term)>0))`
 		language, rating := c.Query("language"), c.Query("rating")
 		if language != "" && !validLanguage(language) || rating != "" && !validRating(rating) {
 			fail(c, 400, "筛选条件无效")
 			return
 		}
-		where += ` AND ($2='' OR EXISTS(SELECT FROM shelf_editions e LEFT JOIN edition_metadata em ON em.edition_id=e.id WHERE e.series_id=t.id AND coalesce(em.language,'unknown')=$2)) AND ($3='' OR coalesce((SELECT rating FROM series_metadata WHERE series_id=t.id),'unknown')=$3)`
+		where += ` AND ($2='' OR EXISTS(SELECT FROM shelf_editions e LEFT JOIN edition_metadata em ON em.edition_id=e.id WHERE e.series_id=t.id AND coalesce(em.language,'unknown')=$2 AND EXISTS(SELECT FROM shelf_books b JOIN sources s ON s.book_id=b.id WHERE b.edition_id=e.id AND NOT s.missing))) AND ($3='' OR coalesce((SELECT rating FROM series_metadata WHERE series_id=t.id),'unknown')=$3)`
 		order := `t.updated_at DESC,t.id`
 		switch c.Query("sort") {
 		case "", "updated":
