@@ -294,7 +294,6 @@ run(() => admin.load()).then(() => {
           >
             使用单点登录
           </button>
-          <p v-if="!setup"><a href="/?local=1">本地账号登录入口</a></p>
         </form>
       </main>
       <Account v-else-if="admin.page === 'account'" />
