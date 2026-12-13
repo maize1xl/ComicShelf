@@ -171,6 +171,8 @@ func TestFoundation(t *testing.T) {
 	testTasks(t, p, check)
 	testOpenAccess(t, p, check)
 	testPT(t, p, check)
+	testMetadataSearch(t, p, check)
+	t.Run("ai_and_cloud", func(t *testing.T) { testServices(t, p, check) })
 	diagnostics := check("GET", api+"operations", "", 200).Body.String()
 	if !strings.Contains(diagnostics, `"available":true`) || strings.Contains(diagnostics, "password") {
 		t.Fatal("diagnostics contract", diagnostics)

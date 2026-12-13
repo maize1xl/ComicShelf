@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { request } from "./store";
+import PTSites from "./PTSites.vue";
+import PTRules from "./PTRules.vue";
+import CookieSettings from "./CookieSettings.vue";
 type Config = {
   enabled: boolean;
   downloader_url: string;
@@ -45,7 +48,7 @@ const config = ref<Config>(),
   roots = ref<{ id: string; name: string }[]>([]),
   items = ref<Item[]>([]),
   jobs = ref<Download[]>([]),
-  tab = ref("settings"),
+  tab = ref("overview"),
   busy = ref(false),
   error = ref(""),
   notice = ref(""),
@@ -93,8 +96,29 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
+type Overview = {
+  sites: {
+    total: number;
+    disabled: number;
+    unchecked: number;
+    ok: number;
+    failed: number;
+  };
+  feeds: { total: number; failed: number; latest: string | null };
+  resources: number;
+  downloads: {
+    new: number;
+    indexed: number;
+    attention: number;
+    down: number;
+    up: number;
+  };
+};
+const overview = ref<Overview>();
+const rate = (bytes: number) => (bytes / 1048576).toFixed(2) + " MiB/s";
 async function load() {
-  [config.value, feeds.value, roots.value] = await Promise.all([
+  [overview.value, config.value, feeds.value, roots.value] = await Promise.all([
+    request<Overview>("pt/overview"),
     request<Config>("pt/settings"),
     request<Feed[]>("pt/feeds"),
     request<typeof roots.value>("libraries"),
@@ -135,7 +159,7 @@ async function save() {
   password.value = "";
   await load();
   notice.value = config.value?.enabled
-    ? "PT已启用；下载仍需逐条人工确认"
+    ? "PT已启用；默认人工确认下载，明确启用自动下载的订阅按其规则执行"
     : "PT已关闭，不再发起站点请求、下载器同步或新的入库触发。外部下载与做种保持不变";
 }
 function choose(f?: Feed) {
@@ -171,7 +195,10 @@ async function refresh(id: string) {
     {},
   );
   await load();
-  notice.value = "订阅读取完成，本次匹配 " + v.items + " 条候选；未自动下载";
+  notice.value =
+    "订阅读取完成，本次匹配 " +
+    v.items +
+    " 条候选；启用自动下载的订阅按规则处理";
 }
 async function prepare(i: Item) {
   const v = await request<{
@@ -209,7 +236,7 @@ onMounted(() => run(load));
     <h1>PT 与扩展生态</h1>
     <p>
       支持多个PT站的RSS / Torznab订阅，共用qBittorrent下载器。
-      各站点独立配置凭据、周期、关键词与入库目录。候选资源需要逐条确认下载；ComicShelf
+      各站点独立配置凭据、周期、关键词与入库目录。候选资源默认人工确认下载，可在订阅规则中显式启用自动下载；ComicShelf
       只读扫描，不移动、重命名或删除漫画。
     </p>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -217,8 +244,12 @@ onMounted(() => run(load));
     <nav class="pt-actions">
       <button
         v-for="t in [
+          { id: 'overview', name: '总览' },
           { id: 'settings', name: '模块与下载器' },
+          { id: 'sites', name: '站点管理' },
+          { id: 'cloud', name: 'CookieCloud' },
           { id: 'feeds', name: '订阅管理' },
+          { id: 'rules', name: '订阅规则' },
           { id: 'items', name: '候选资源' },
           { id: 'jobs', name: '下载与入库' },
         ]"
@@ -230,6 +261,69 @@ onMounted(() => run(load));
       ><button :disabled="busy" @click="run(load)">刷新状态</button>
     </nav>
     <template v-if="config">
+      <section v-if="tab === 'overview' && overview">
+        <h2>{{ config.enabled ? "PT 已开启" : "PT 已关闭" }} · 今日概况</h2>
+        <p>
+          按北京时间统计。速度取自最近同步的下载任务，关闭模块后数据不再刷新。
+        </p>
+        <div
+          style="
+            display: grid;
+            grid-template-columns: repeat(
+              auto-fit,
+              minmax(min(100%, 240px), 1fr)
+            );
+            gap: 1rem;
+          "
+        >
+          <article class="pt-card">
+            <h3>站点 {{ overview.sites.total }} 个</h3>
+            <p>
+              正常 {{ overview.sites.ok }} · 异常 {{ overview.sites.failed }}
+            </p>
+            <p>
+              未检查 {{ overview.sites.unchecked }} · 已停用
+              {{ overview.sites.disabled }}
+            </p>
+            <button @click="tab = 'sites'">管理站点</button>
+          </article>
+          <article class="pt-card">
+            <h3>订阅 {{ overview.feeds.total }} 条</h3>
+            <p>
+              异常 {{ overview.feeds.failed }} · 今日新增资源
+              {{ overview.resources }}
+            </p>
+            <p>
+              最近读取
+              {{
+                overview.feeds.latest
+                  ? new Date(overview.feeds.latest).toLocaleString()
+                  : "暂无记录"
+              }}
+            </p>
+            <button @click="tab = 'feeds'">查看订阅</button>
+          </article>
+          <article class="pt-card">
+            <h3>今日新增下载 {{ overview.downloads.new }} 项</h3>
+            <p>
+              今日入库 {{ overview.downloads.indexed }} · 待处理
+              {{ overview.downloads.attention }}
+            </p>
+            <a href="#page/downloads">打开下载中心</a>
+          </article>
+          <article class="pt-card">
+            <h3>下载器{{ config.downloader_url ? "已配置" : "未配置" }}</h3>
+            <p>
+              下载 {{ rate(overview.downloads.down) }} · 上传
+              {{ rate(overview.downloads.up) }}
+            </p>
+            <button @click="tab = 'settings'">配置与连接测试</button>
+          </article>
+        </div>
+      </section>
+      <PTSites v-if="tab === 'sites'" />
+      <CookieSettings v-if="tab === 'cloud'" :pt-enabled="config.enabled" />
+      <PTRules v-if="tab === 'rules'" />
       <form v-if="tab === 'settings'" @submit.prevent="run(save)">
         <h2>模块与下载器</h2>
         <label class="pt-check"
@@ -461,6 +555,11 @@ onMounted(() => run(load));
         </div></template
       >
       <template v-else-if="tab === 'jobs'">
+        <p>
+          <a href="#page/downloads"
+            >打开下载与入库中心，查看速度、入库结果和处理通知 →</a
+          >
+        </p>
         <article v-for="j in jobs" :key="j.id" class="pt-card">
           <h3>{{ j.title }}</h3>
           <p>

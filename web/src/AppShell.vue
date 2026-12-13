@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
   BookOpen,
+  Sparkles,
+  Search,
   LibraryBig,
   Heart,
   UserRound,
@@ -26,8 +28,46 @@ import {
   Moon,
   LogOut,
 } from "lucide-vue-next";
-import { useAdmin } from "./store";
+import { request, useAdmin } from "./store";
+import { Bell } from "lucide-vue-next";
+import { onMounted } from "vue";
+const unread = ref(0);
+let noticeTimer: number | undefined;
+let noticeGeneration = 0;
+async function refreshUnread() {
+  if (document.hidden) return;
+  const current = ++noticeGeneration;
+  try {
+    const data = await request<{ unread: number }>("notices/unread");
+    if (current === noticeGeneration) unread.value = data.unread;
+  } catch {
+    /* Keep the previous count while offline. */
+  }
+}
+onMounted(() => {
+  void refreshUnread();
+  noticeTimer = window.setInterval(refreshUnread, 60000);
+  window.addEventListener("notices-changed", refreshUnread);
+  document.addEventListener("visibilitychange", refreshUnread);
+});
+onBeforeUnmount(() => {
+  noticeGeneration++;
+  window.clearInterval(noticeTimer);
+  window.removeEventListener("notices-changed", refreshUnread);
+  document.removeEventListener("visibilitychange", refreshUnread);
+});
 const admin = useAdmin();
+const topQuery = ref("");
+function searchFromTop() {
+  const q = topQuery.value.trim();
+  if (!q) {
+    navigate("search");
+    return;
+  }
+  sessionStorage.setItem("cs_pending_search", q);
+  navigate("search");
+  window.dispatchEvent(new Event("comicshelf-search"));
+}
 const emit = defineEmits<{ navigate: [page: string]; logout: []; theme: [] }>();
 const open = ref(false),
   collapsed = ref(false),
@@ -38,6 +78,8 @@ const groups = computed(() => [
     name: "阅读空间",
     items: [
       { id: "shelf", label: "漫画书架", icon: BookOpen },
+      { id: "search", label: "全局搜索", icon: Search },
+      { id: "downloads", label: "下载与通知", icon: Rss },
       { id: "personal", label: "个人中心", icon: Heart },
     ],
   },
@@ -50,7 +92,10 @@ const groups = computed(() => [
             { id: "libraries", label: "资源库", icon: FolderOpen },
             { id: "tasks", label: "扫描任务", icon: ListTodo },
             ...(admin.isAdmin
-              ? [{ id: "pt", label: "PT与订阅", icon: Rss }]
+              ? [
+                  { id: "pt", label: "PT与订阅", icon: Rss },
+                  { id: "classification", label: "分类规则", icon: Settings },
+                ]
               : []),
           ],
         },
@@ -62,6 +107,7 @@ const groups = computed(() => [
           name: "系统管理",
           items: [
             { id: "settings", label: "系统设置", icon: Settings },
+            { id: "ai", label: "AI 识别", icon: Sparkles },
             { id: "users", label: "用户与授权", icon: Users },
             { id: "sso", label: "单点登录", icon: KeyRound },
             { id: "integrations", label: "MCP与开放接口", icon: Plug },
@@ -150,7 +196,15 @@ watch(
     open.value = false;
   },
 );
+function searchShortcut(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    navigate("search");
+  }
+}
+window.addEventListener("keydown", searchShortcut);
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", searchShortcut);
   desktop.removeEventListener("change", resize);
   document.body.style.overflow = "";
   document.documentElement.classList.remove("sidebar-collapsed");
@@ -241,7 +295,36 @@ onBeforeUnmount(() => {
     <div class="topbar-title">
       <small>ComicShelf</small><strong>{{ heading }}</strong>
     </div>
+    <form class="topbar-search" role="search" @submit.prevent="searchFromTop">
+      <input
+        v-model="topQuery"
+        type="search"
+        maxlength="200"
+        aria-label="全局搜索漫画"
+        placeholder="搜索漫画、作者或别名"
+      /><button class="icon-button" type="submit" aria-label="提交搜索">
+        <Search :size="18" />
+      </button>
+    </form>
     <div class="topbar-actions">
+      <button
+        class="icon-button notice-link"
+        :aria-label="`通知，${unread} 条未读`"
+        title="下载与通知"
+        @click="navigate('downloads')"
+      >
+        <Bell :size="20" /><small v-if="unread">{{
+          unread > 99 ? "99+" : unread
+        }}</small>
+      </button>
+      <button
+        class="icon-button compact-search"
+        aria-label="全局搜索"
+        title="全局搜索 Ctrl / ⌘ + K"
+        @click="navigate('search')"
+      >
+        <Search :size="20" />
+      </button>
       <button
         class="icon-button"
         aria-label="切换深浅色"
@@ -272,3 +355,42 @@ onBeforeUnmount(() => {
     </div>
   </header>
 </template>
+<style scoped>
+.notice-link {
+  position: relative;
+}
+.notice-link small {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  background: var(--accent);
+  color: white;
+  font-size: 11px;
+  border-radius: 12px;
+  min-width: 16px;
+  line-height: 16px;
+  padding: 0 3px;
+}
+@media (min-width: 901px) {
+  .compact-search {
+    display: none;
+  }
+}
+.topbar-search {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 0 1 380px;
+  min-width: 150px;
+}
+.topbar-search input {
+  min-width: 0;
+  width: 100%;
+  height: 38px;
+}
+@media (max-width: 900px) {
+  .topbar-search {
+    display: none;
+  }
+}
+</style>

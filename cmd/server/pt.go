@@ -3,12 +3,14 @@ package main
 import (
 	"comicshelf/internal/db"
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -103,12 +105,25 @@ func ptAudit(ctx context.Context, c *pgxpool.Conn, g *gin.Context, action, targe
 	_ = audit(ctx, c, g.MustGet("admin").(db.AdminRow).ID, action, target)
 }
 func (a api) pt(g *gin.RouterGroup) {
+	g.GET("/pt/overview", func(c *gin.Context) {
+		var data []byte
+		err := a.pool.QueryRow(c.Request.Context(), `WITH bounds AS (SELECT date_trunc('day',now(),'Asia/Shanghai') AS today)
+		SELECT jsonb_build_object(
+		 'sites', (SELECT jsonb_build_object('total',count(*),'disabled',count(*) FILTER(WHERE NOT enabled),'unchecked',count(*) FILTER(WHERE enabled AND last_checked_at IS NULL AND last_error=''),'ok',count(*) FILTER(WHERE enabled AND last_checked_at IS NOT NULL AND last_error=''),'failed',count(*) FILTER(WHERE enabled AND last_error<>'')) FROM pt_sites),
+		 'feeds', (SELECT jsonb_build_object('total',count(*),'failed',count(*) FILTER(WHERE enabled AND last_error<>''),'latest',max(last_run_at)) FROM pt_feeds),
+		 'resources',(SELECT count(*) FROM pt_items WHERE created_at>=today),
+		 'downloads', (SELECT jsonb_build_object('new',count(*) FILTER(WHERE created_at>=today),'indexed',count(*) FILTER(WHERE import_state='indexed' AND updated_at>=today),'attention',count(*) FILTER(WHERE state='uncertain' OR import_state IN ('failed','unmapped')),'down',coalesce(sum(download_speed) FILTER(WHERE state='submitted'),0),'up',coalesce(sum(upload_speed) FILTER(WHERE state='submitted'),0)) FROM pt_downloads)
+		) FROM bounds`).Scan(&data)
+		if !failed(c, err) {
+			c.Data(200, "application/json; charset=utf-8", data)
+		}
+	})
 	g.GET("/pt/settings", func(c *gin.Context) {
 		a.ptGuard(c, false, func(_ context.Context, _ *pgxpool.Conn, s ptConfig) { c.JSON(200, s) })
 	})
 	g.PUT("/pt/settings", a.ptSaveSettings)
 	g.GET("/pt/feeds", func(c *gin.Context) {
-		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,name,kind,keyword,enabled,interval_minutes,root_id::text,remote_path,next_run_at,last_run_at,last_error,revision FROM pt_feeds ORDER BY created_at`)
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,name,kind,keyword,enabled,interval_minutes,root_id::text,remote_path,next_run_at,last_run_at,last_error,revision,site_id::text,rules FROM pt_feeds ORDER BY created_at`)
 		if failed(c, e) {
 			return
 		}
@@ -156,7 +171,11 @@ func (a api) pt(g *gin.RouterGroup) {
 				fail(c, 400, "订阅编号无效")
 				return
 			}
-			rows, e := conn.Query(ctx, `SELECT i.id::text,i.title,i.size_bytes,i.published,i.created_at,f.name AS feed_name,f.id::text AS feed_id,d.id::text AS download_id,d.state AS download_state FROM pt_items i JOIN pt_feeds f ON f.id=i.feed_id LEFT JOIN pt_downloads d ON d.item_id=i.id WHERE `+scopeSQL(c, "f.root_id")+` AND ($1='' OR i.title ILIKE '%'||$1||'%') AND ($3='' OR i.feed_id=NULLIF($3,'')::uuid) ORDER BY i.created_at DESC,i.id LIMIT 31 OFFSET $2`, strings.TrimSpace(c.Query("q")), (page-1)*30, feed)
+			visibility := "true"
+			if c.GetBool("token") {
+				visibility = scopeSQL(c, "coalesce(f.root_id,site.root_id)")
+			}
+			rows, e := conn.Query(ctx, `SELECT i.id::text,i.title,i.size_bytes,i.published,i.created_at,coalesce(f.name,site.name) AS feed_name,f.id::text AS feed_id,d.id::text AS download_id,d.state AS download_state,CASE WHEN i.site_id IS NULL THEN 'rss_history' ELSE 'live' END AS origin FROM pt_items i LEFT JOIN pt_feeds f ON f.id=i.feed_id LEFT JOIN pt_sites site ON site.id=coalesce(i.site_id,f.site_id) LEFT JOIN pt_downloads d ON d.item_id=i.id WHERE `+visibility+` AND (coalesce(i.site_id,f.site_id) IS NULL OR site.enabled) AND ($1='' OR i.title ILIKE '%'||$1||'%') AND ($3='' OR i.feed_id=NULLIF($3,'')::uuid) ORDER BY i.created_at DESC,i.id LIMIT 31 OFFSET $2`, strings.TrimSpace(c.Query("q")), (page-1)*30, feed)
 			if failed(c, e) {
 				return
 			}
@@ -174,7 +193,11 @@ func (a api) pt(g *gin.RouterGroup) {
 	g.GET("/pt/downloads", func(c *gin.Context) {
 		a.ptGuard(c, true, func(ctx context.Context, conn *pgxpool.Conn, _ ptConfig) {
 			page := pageNumber(c, "page")
-			rows, e := conn.Query(ctx, `SELECT d.id::text,d.state,d.progress,d.note,d.scan_task_id::text,d.created_at,d.updated_at,i.title FROM pt_downloads d JOIN pt_items i ON i.id=d.item_id WHERE `+scopeSQL(c, "d.root_id")+` ORDER BY d.created_at DESC,d.id LIMIT 31 OFFSET $1`, (page-1)*30)
+			visibility := "true"
+			if c.GetBool("token") {
+				visibility = scopeSQL(c, "d.root_id")
+			}
+			rows, e := conn.Query(ctx, `SELECT d.id::text,d.state,d.progress,d.note,d.scan_task_id::text,d.created_at,d.updated_at,i.title,d.download_speed,d.upload_speed,d.eta,d.category,d.tags,d.import_state,CASE WHEN `+scopeSQL(c, "d.root_id")+` THEN d.result_series_id::text ELSE NULL END AS result_series_id FROM pt_downloads d JOIN pt_items i ON i.id=d.item_id WHERE `+visibility+` AND ($2 OR d.requested_by=$3 OR EXISTS(SELECT FROM pt_download_requests r WHERE r.download_id=d.id AND r.user_id=$3)) AND ($4='' OR d.state=$4) AND ($5='' OR d.import_state=$5) ORDER BY d.created_at DESC,d.id LIMIT 31 OFFSET $1`, (page-1)*30, c.GetString("role") == "admin", c.MustGet("admin").(db.AdminRow).ID, c.Query("state"), c.Query("import_state"))
 			if failed(c, e) {
 				return
 			}
@@ -190,6 +213,24 @@ func (a api) pt(g *gin.RouterGroup) {
 		})
 	})
 	g.POST("/pt/items/:id/download", a.ptDownload)
+	g.POST("/pt/downloads/:id/retry-import", func(c *gin.Context) {
+		if !validUUID(c.Param("id")) {
+			fail(c, 400, "任务编号无效")
+			return
+		}
+		a.ptGuard(c, true, func(ctx context.Context, conn *pgxpool.Conn, _ ptConfig) {
+			tag, e := conn.Exec(ctx, `UPDATE pt_downloads d SET root_id=coalesce(f.root_id,site.root_id),remote_path=coalesce(nullif(f.remote_path,''),site.remote_path,''),state='completed',import_state='pending',scan_task_id=NULL,result_series_id=NULL,note='等待重新检查路径并入库',updated_at=now() FROM pt_items i LEFT JOIN pt_feeds f ON f.id=i.feed_id LEFT JOIN pt_sites site ON site.id=coalesce(i.site_id,f.site_id) WHERE d.item_id=i.id AND d.id=$1::uuid AND d.state IN ('completed','imported') AND d.import_state IN ('failed','unmapped','pending') AND (coalesce(i.site_id,f.site_id) IS NULL OR site.enabled)`, c.Param("id"))
+			if failed(c, e) {
+				return
+			}
+			if tag.RowsAffected() != 1 {
+				fail(c, 409, "任务当前不可重试，请检查状态及站点是否启用")
+				return
+			}
+			ptAudit(ctx, conn, c, "pt.import.retry", c.Param("id"))
+			c.Status(204)
+		})
+	})
 	g.POST("/pt/downloads/:id/sync", func(c *gin.Context) {
 		if !validUUID(c.Param("id")) {
 			fail(c, 400, "任务编号无效")
@@ -311,6 +352,25 @@ func (a api) ptSaveFeed(c *gin.Context) {
 				return
 			}
 		} else {
+			if in.URL != "" {
+				var origin string
+				e := conn.QueryRow(ctx, `SELECT coalesce(s.origin,'') FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.id=$1::uuid`, id).Scan(&origin)
+				if e == pgx.ErrNoRows {
+					fail(c, 404, "订阅不存在")
+					return
+				}
+				if failed(c, e) {
+					return
+				}
+				if origin != "" {
+					site, _ := url.Parse(origin)
+					feed, _ := url.Parse(in.URL)
+					if !samePTOrigin(site, feed) {
+						fail(c, 400, "订阅地址必须属于绑定站点")
+						return
+					}
+				}
+			}
 			tag, e := conn.Exec(ctx, `UPDATE pt_feeds SET name=$2,kind=$3,url=CASE WHEN $4='' THEN url ELSE $4 END,keyword=$5,enabled=$6,interval_minutes=$7,root_id=NULLIF($8,'')::uuid,revision=revision+1,remote_path=$10,next_run_at=now()+make_interval(mins=>$7) WHERE id=$1::uuid AND revision=$9`, id, strings.TrimSpace(in.Name), in.Kind, in.URL, strings.TrimSpace(in.Keyword), in.Enabled, in.Minutes, in.Root, in.Revision, strings.TrimSpace(in.RemotePath))
 			if failed(c, e) {
 				return
@@ -326,12 +386,25 @@ func (a api) ptSaveFeed(c *gin.Context) {
 }
 func ptRefresh(ctx context.Context, conn *pgxpool.Conn, id string) (int, error) {
 	var raw, kind, keyword string
+	var ruleJSON []byte
+	var rules ptRules
 	var minutes int
-	e := conn.QueryRow(ctx, `SELECT url,kind,keyword,interval_minutes FROM pt_feeds WHERE id=$1::uuid`, id).Scan(&raw, &kind, &keyword, &minutes)
+	e := conn.QueryRow(ctx, `SELECT f.url,f.kind,f.keyword,f.interval_minutes,f.rules FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.id=$1::uuid AND (f.site_id IS NULL OR s.enabled)`, id).Scan(&raw, &kind, &keyword, &minutes, &ruleJSON)
 	if e != nil {
 		return 0, errors.New("订阅不存在")
 	}
-	entries, fetchErr := ptFetch(ctx, raw, kind, keyword)
+	if json.Unmarshal(ruleJSON, &rules) != nil || !validPTRules(&rules) {
+		return 0, errors.New("订阅规则无效")
+	}
+	config, e := ptLoad(ctx, conn)
+	if e != nil {
+		return 0, e
+	}
+	var siteID string
+	if e = conn.QueryRow(ctx, `SELECT coalesce(site_id::text,'') FROM pt_feeds WHERE id=$1::uuid`, id).Scan(&siteID); e != nil {
+		return 0, e
+	}
+	entries, fetchErr := ptFetchWithClient(ctx, siteClient(ctx, conn, siteID), raw, kind, keyword)
 	note := ""
 	if fetchErr != nil {
 		note = fetchErr.Error()
@@ -353,6 +426,13 @@ func ptRefresh(ctx context.Context, conn *pgxpool.Conn, id string) (int, error) 
 		if e != nil {
 			return 0, e
 		}
+		match, language, _ := ptRuleDecision(rules, v)
+		if rules.Automatic && config.Enabled && config.URL != "" && config.SavePath != "" && match && language != "unknown" && (rules.PreferredLanguage == "" || rules.PreferredLanguage == language) {
+			_, e = tx.Exec(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,remote_path,downloader_url,download_url,save_path,requested_by) SELECT i.id,f.root_id,f.remote_path,$3,i.download_url,$4,f.rules_user FROM pt_items i JOIN pt_feeds f ON f.id=i.feed_id JOIN users u ON u.id=f.rules_user WHERE i.feed_id=$1::uuid AND i.external_key=$2 AND f.enabled AND u.enabled AND (u.is_admin OR u.role='admin') ON CONFLICT(item_id) DO NOTHING RETURNING id,requested_by), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,requested_by FROM download ON CONFLICT DO NOTHING) INSERT INTO security_events(actor,action,target) SELECT requested_by,'pt.auto.download',id::text FROM download`, id, v.Key, config.URL, config.SavePath)
+			if e != nil {
+				return 0, e
+			}
+		}
 	}
 	return len(entries), tx.Commit(ctx)
 }
@@ -368,13 +448,18 @@ func (a api) ptDownload(c *gin.Context) {
 	}
 	a.ptGuard(c, true, func(ctx context.Context, conn *pgxpool.Conn, s ptConfig) {
 		var title, root, remotePath string
-		e := conn.QueryRow(ctx, `SELECT i.title,coalesce(f.root_id::text,''),f.remote_path FROM pt_items i JOIN pt_feeds f ON f.id=i.feed_id WHERE i.id=$1::uuid`, c.Param("id")).Scan(&title, &root, &remotePath)
+		e := conn.QueryRow(ctx, `SELECT i.title,coalesce(f.root_id::text,site.root_id::text,''),coalesce(f.remote_path,site.remote_path,'') FROM pt_items i LEFT JOIN pt_feeds f ON f.id=i.feed_id LEFT JOIN pt_sites site ON site.id=coalesce(i.site_id,f.site_id) WHERE i.id=$1::uuid AND (coalesce(i.site_id,f.site_id) IS NULL OR site.enabled)`, c.Param("id")).Scan(&title, &root, &remotePath)
 		if e != nil {
 			fail(c, 404, "资源不存在")
 			return
 		}
 		if !in.Confirm {
-			c.JSON(200, gin.H{"preview": true, "title": title, "save_path": s.SavePath, "root_id": root, "requires_confirmation": true})
+			preview := gin.H{"preview": true, "title": title, "requires_confirmation": true}
+			if c.GetString("role") == "admin" {
+				preview["save_path"] = s.SavePath
+				preview["root_id"] = root
+			}
+			c.JSON(200, preview)
 			return
 		}
 		if s.URL == "" || s.SavePath == "" {
@@ -382,7 +467,7 @@ func (a api) ptDownload(c *gin.Context) {
 			return
 		}
 		var id string
-		e = conn.QueryRow(ctx, `INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id::text`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
+		e = conn.QueryRow(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,$4 FROM download ON CONFLICT DO NOTHING) SELECT id::text FROM download`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
 		if failed(c, e) {
 			return
 		}
@@ -396,8 +481,21 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 	if e != nil {
 		return errors.New("任务不存在")
 	}
-	if state == "imported" || state == "ignored" {
+	if state == "imported" {
+		return ptReconcileImport(ctx, conn, id)
+	}
+	if state == "ignored" {
 		return nil
+	}
+	if state == "pending" {
+		var allowed bool
+		if e := conn.QueryRow(ctx, `SELECT coalesce(i.site_id,f.site_id) IS NULL OR coalesce(site.enabled,false) FROM pt_downloads d JOIN pt_items i ON i.id=d.item_id LEFT JOIN pt_feeds f ON f.id=i.feed_id LEFT JOIN pt_sites site ON site.id=coalesce(i.site_id,f.site_id) WHERE d.id=$1::uuid`, id).Scan(&allowed); e != nil {
+			return e
+		}
+		if !allowed {
+			_, e := conn.Exec(ctx, `UPDATE pt_downloads SET note='站点已停用，等待管理员恢复后发送',updated_at=now() WHERE id=$1::uuid`, id)
+			return e
+		}
 	}
 	if target != s.URL {
 		return errors.New("下载器地址已更改，原任务仅在恢复原地址后同步")
@@ -439,7 +537,7 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 		state = "completed"
 		note = "下载完成；未配置入库目录"
 	}
-	_, e = conn.Exec(ctx, `UPDATE pt_downloads SET state=$2,torrent_hash=$3,progress=$4,note=$5,updated_at=now() WHERE id=$1::uuid`, id, state, t.Hash, t.Progress, note)
+	_, e = conn.Exec(ctx, `UPDATE pt_downloads SET state=$2,torrent_hash=$3,progress=$4,note=$5,download_speed=$6,upload_speed=$7,eta=$8,category=$9,tags=$10,updated_at=now() WHERE id=$1::uuid`, id, state, t.Hash, t.Progress, note, max(int64(0), t.DownloadSpeed), max(int64(0), t.UploadSpeed), max(int64(0), t.ETA), t.Category, t.Tags)
 	if e != nil || !done || root == "" {
 		return e
 	}
@@ -449,8 +547,18 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 		return errors.New("入库目录不可用")
 	}
 	if !ptMappedWithin(rootPath, remotePath, t.ContentPath) {
-		_, e = conn.Exec(ctx, `UPDATE pt_downloads SET note='下载完成，但本机内容路径不在绑定资源目录内；请核对下载器路径映射',updated_at=now() WHERE id=$1::uuid`, id)
+		_, e = conn.Exec(ctx, `UPDATE pt_downloads SET import_state='unmapped',note='下载完成，但本机内容路径不在绑定资源目录内；请核对下载器路径映射',updated_at=now() WHERE id=$1::uuid`, id)
 		return e
+	}
+	relative := ""
+	if remotePath != "" {
+		relative = strings.TrimPrefix(strings.ReplaceAll(t.ContentPath, "\\", "/"), strings.TrimRight(strings.ReplaceAll(remotePath, "\\", "/"), "/")+"/")
+	} else {
+		relative, e = filepath.Rel(rootPath, t.ContentPath)
+		if e != nil {
+			return e
+		}
+		relative = filepath.ToSlash(relative)
 	}
 	tx, e := conn.Begin(ctx)
 	if e != nil {
@@ -468,7 +576,7 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, `UPDATE pt_downloads SET state='imported',scan_task_id=$2::uuid,note='已创建或复用只读扫描任务；请在任务中心确认索引结果',updated_at=now() WHERE id=$1::uuid`, id, task)
+	_, e = tx.Exec(ctx, `UPDATE pt_downloads SET state='imported',import_state='scanning',content_relative=$3,scan_task_id=$2::uuid,note='正在等待只读扫描结果',updated_at=now() WHERE id=$1::uuid`, id, task, relative)
 	if e != nil {
 		return e
 	}
@@ -530,12 +638,16 @@ func (a api) ptTick(parent context.Context) {
 	if e != nil || !s.Enabled {
 		return
 	}
+	var due bool
+	if conn.QueryRow(ctx, `SELECT enabled AND next_run<=now() FROM pt_cookie_config`).Scan(&due) == nil && due {
+		_, _ = cloudSync(ctx, conn, false)
+	}
 	var feed string
-	e = conn.QueryRow(ctx, `SELECT id::text FROM pt_feeds WHERE enabled AND next_run_at<=now() ORDER BY next_run_at LIMIT 1`).Scan(&feed)
+	e = conn.QueryRow(ctx, `SELECT f.id::text FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.enabled AND (f.site_id IS NULL OR s.enabled) AND f.next_run_at<=now() ORDER BY f.next_run_at LIMIT 1`).Scan(&feed)
 	if e == nil {
 		_, _ = ptRefresh(ctx, conn, feed)
 	}
-	rows, e := conn.Query(ctx, `SELECT id::text FROM pt_downloads WHERE state IN('pending','submitted','uncertain','completed') ORDER BY updated_at LIMIT 5`)
+	rows, e := conn.Query(ctx, `SELECT id::text FROM pt_downloads WHERE state IN('pending','submitted','uncertain','completed') OR (state='imported' AND import_state='scanning') ORDER BY updated_at LIMIT 5`)
 	if e != nil {
 		return
 	}

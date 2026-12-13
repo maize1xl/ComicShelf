@@ -107,7 +107,12 @@ func (a api) authorize(c *gin.Context) {
 	role := c.GetString("role")
 	path := strings.TrimPrefix(c.FullPath(), "/api/v1")
 	write := c.Request.Method != "GET"
-	adminOnly := path == "/operations" || path == "/cache" || strings.HasPrefix(path, "/cache/") || strings.HasPrefix(path, "/pt/") || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || strings.HasPrefix(path, "/settings/") || path == "/history" || path == "/directories" || path == "/libraries" && write
+	ptPublic := !c.GetBool("token") && ((c.Request.Method == "GET" && (path == "/pt/items" || path == "/pt/downloads")) || (c.Request.Method == "POST" && path == "/pt/items/:id/download"))
+	if (strings.HasPrefix(path, "/ai/") || path == "/pt/cookie-config") && (role != "admin" || c.GetBool("token")) {
+		fail(c, 403, "需要管理员登录")
+		return
+	}
+	adminOnly := strings.HasPrefix(path, "/classification/") || path == "/operations" || path == "/cache" || strings.HasPrefix(path, "/cache/") || strings.HasPrefix(path, "/pt/") && !ptPublic || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || strings.HasPrefix(path, "/settings/") || path == "/history" || path == "/directories" || path == "/libraries" && write
 	if adminOnly && role != "admin" {
 		fail(c, 403, "需要系统管理员权限")
 		return

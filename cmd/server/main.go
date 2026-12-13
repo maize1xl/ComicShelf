@@ -20,8 +20,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const appVersion = "0.13.0"
-const schemaVersion = 15
+const appVersion = "0.14.0"
+const schemaVersion = 16
 const migrationLock int64 = 318704011
 
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
@@ -127,7 +127,21 @@ func run() error {
 	go func() { defer close(workerDone); (api{pool: pool}).runTasks(workerCtx) }()
 	ptDone := make(chan struct{})
 	go func() { defer close(ptDone); (api{pool: pool}).runPT(workerCtx) }()
-	defer func() { stopWorker(); <-workerDone; <-ptDone }()
+	aiDone := make(chan struct{})
+	go func() {
+		defer close(aiDone)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-tick.C:
+				(api{pool: pool}).aiTick(workerCtx)
+			}
+		}
+	}()
+	defer func() { stopWorker(); <-workerDone; <-ptDone; <-aiDone }()
 	addr := os.Getenv("COMICSHELF_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
