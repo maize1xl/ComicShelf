@@ -421,12 +421,26 @@ func ptRefresh(ctx context.Context, conn *pgxpool.Conn, id string) (int, error) 
 		return 0, e
 	}
 	defer tx.Rollback(ctx)
+	var follows followIndex
 	for _, v := range entries {
-		_, e = tx.Exec(ctx, `INSERT INTO pt_items(feed_id,external_key,title,download_url,size_bytes,published) VALUES($1::uuid,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,external_key) DO UPDATE SET title=EXCLUDED.title,download_url=EXCLUDED.download_url,size_bytes=EXCLUDED.size_bytes`, id, v.Key, v.Title, v.URL, v.Size, v.Published)
+		var item string
+		var fresh bool
+		e = tx.QueryRow(ctx, `INSERT INTO pt_items(feed_id,external_key,title,download_url,size_bytes,published) VALUES($1::uuid,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,external_key) DO UPDATE SET title=EXCLUDED.title,download_url=EXCLUDED.download_url,size_bytes=EXCLUDED.size_bytes RETURNING id::text,created_at=now()`, id, v.Key, v.Title, v.URL, v.Size, v.Published).Scan(&item, &fresh)
 		if e != nil {
 			return 0, e
 		}
 		match, language, _ := ptRuleDecision(rules, v)
+		if fresh && config.Enabled && match {
+			if follows == nil {
+				follows, e = loadFollowIndex(ctx, tx, id)
+				if e != nil {
+					return 0, e
+				}
+			}
+			if e = follows.record(ctx, tx, item, v.Title, language); e != nil {
+				return 0, e
+			}
+		}
 		if rules.Automatic && config.Enabled && config.URL != "" && config.SavePath != "" && match && language != "unknown" && (rules.PreferredLanguage == "" || rules.PreferredLanguage == language) {
 			_, e = tx.Exec(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,remote_path,downloader_url,download_url,save_path,requested_by) SELECT i.id,f.root_id,f.remote_path,$3,i.download_url,$4,f.rules_user FROM pt_items i JOIN pt_feeds f ON f.id=i.feed_id JOIN users u ON u.id=f.rules_user WHERE i.feed_id=$1::uuid AND i.external_key=$2 AND f.enabled AND u.enabled AND (u.is_admin OR u.role='admin') ON CONFLICT(item_id) DO NOTHING RETURNING id,requested_by), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,requested_by FROM download ON CONFLICT DO NOTHING) INSERT INTO security_events(actor,action,target) SELECT requested_by,'pt.auto.download',id::text FROM download`, id, v.Key, config.URL, config.SavePath)
 			if e != nil {
@@ -441,7 +455,11 @@ func (a api) ptDownload(c *gin.Context) {
 		fail(c, 400, "资源编号无效")
 		return
 	}
-	var in struct{ Confirm bool }
+	var in struct {
+		Confirm  bool
+		Follow   string `json:"follow"`
+		Expected string `json:"expected_title"`
+	}
 	if c.ShouldBindJSON(&in) != nil {
 		fail(c, 400, "请求格式无效")
 		return
@@ -452,6 +470,24 @@ func (a api) ptDownload(c *gin.Context) {
 		if e != nil {
 			fail(c, 404, "资源不存在")
 			return
+		}
+		if in.Follow != "" {
+			if !validUUID(in.Follow) {
+				fail(c, 400, "追更编号无效")
+				return
+			}
+			var owned []releaseNumber
+			var language string
+			e = conn.QueryRow(ctx, `SELECT `+followOwned+`,`+followLanguage+followFrom+` AND f.user_id=$1 AND t.id=$2::uuid AND f.enabled AND EXISTS(SELECT 1`+activeMatch+` AND i.id=$3::uuid)`, c.MustGet("admin").(db.AdminRow).ID, in.Follow, c.Param("id")).Scan(&owned, &language)
+			if e != pgx.ErrNoRows && failed(c, e) {
+				return
+			}
+			_, number := parseRelease(title)
+			lang := ptLanguage(title)
+			if e == pgx.ErrNoRows || title != in.Expected || !number.newer(owned) || (language != "unknown" && lang != "unknown" && language != lang) {
+				fail(c, 409, "追更资源已变化，请刷新后重试")
+				return
+			}
 		}
 		if !in.Confirm {
 			preview := gin.H{"preview": true, "title": title, "requires_confirmation": true}

@@ -120,6 +120,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.cookieConfig(admin)
 	a.search(admin)
 	a.notices(admin)
+	a.followRoutes(admin)
 	a.cacheManagement(admin)
 	a.operations(admin)
 	a.opds(admin)

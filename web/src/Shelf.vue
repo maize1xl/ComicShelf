@@ -18,6 +18,7 @@ import { request, useAdmin, ApiError } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Reader from "./Reader.vue";
 import SeriesPersonal from "./SeriesPersonal.vue";
+import SeriesFollow from "./SeriesFollow.vue";
 import SeriesMetadata from "./SeriesMetadata.vue";
 const readerBookmark = ref("");
 const readerID = ref(""),
@@ -433,6 +434,11 @@ onUnmounted(() => {
             >
             <p>选择下方卷册即可开始阅读，已有进度会自动恢复。</p>
             <SeriesPersonal :key="detail.id" :series-id="detail.id" />
+            <SeriesFollow
+              :key="'follow-' + detail.id"
+              :series-id="detail.id"
+              :volumes="detail.volumes"
+            />
             <SeriesMetadata
               :key="'metadata-' + detail.id"
               :series-id="detail.id"

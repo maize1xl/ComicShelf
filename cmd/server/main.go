@@ -20,8 +20,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const appVersion = "0.14.0"
-const schemaVersion = 16
+const appVersion = "0.15.0-dev"
+const schemaVersion = 17
 const migrationLock int64 = 318704011
 
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {

@@ -34,7 +34,8 @@ var (
 	endMark   = regexp.MustCompile(`(?i)\s*[(（](?:全|完)[)）].*$`)
 )
 
-func numeral(s string) string {
+// Numeral normalizes the Arabic or Chinese number in a volume label.
+func Numeral(s string) string {
 	if n, e := strconv.ParseFloat(s, 64); e == nil {
 		return strconv.FormatFloat(n, 'f', -1, 64)
 	}
@@ -123,9 +124,9 @@ func Guess(p, format string) Metadata {
 		if strings.HasPrefix(strings.ToLower(a[1]), "ch") {
 			m.Kind = "话"
 		}
-		m.Number = numeral(a[2])
+		m.Number = Numeral(a[2])
 		if a[3] != "" {
-			m.Number += "–" + numeral(a[3])
+			m.Number += "–" + Numeral(a[3])
 		}
 	case east.MatchString(stem):
 		a := east.FindStringSubmatch(stem)
@@ -137,7 +138,7 @@ func Guess(p, format string) Metadata {
 		if strings.ContainsAny(a[2], "话話") {
 			m.Kind = "话"
 		}
-		m.Number = numeral(a[1])
+		m.Number = Numeral(a[1])
 	case special.MatchString(stem):
 		a := special.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])
@@ -147,7 +148,7 @@ func Guess(p, format string) Metadata {
 		a := suffix.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])
 		m.Kind = "卷"
-		m.Number = numeral(a[2])
+		m.Number = Numeral(a[2])
 	}
 	stem = cleanTitle(stem)
 	m.Title = stem

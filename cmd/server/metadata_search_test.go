@@ -135,6 +135,26 @@ func testMetadataSearch(t *testing.T, p *pgxpool.Pool, check func(string, string
 		if !strings.Contains(call("GET", "/search/capabilities", "", 200), `"pt":true`) {
 			t.Fatal("PT not available to signed-in user")
 		}
+		var edition string
+		if err := p.QueryRow(ctx, `SELECT id::text FROM shelf_editions WHERE series_id=$1::uuid LIMIT 1`, id).Scan(&edition); err != nil {
+			t.Fatal(err)
+		}
+		followPath := "/personal/follows/" + id
+		followBody := fmt.Sprintf(`{"edition_id":%q,"enabled":true}`, edition)
+		call("PUT", followPath, followBody, 404)
+		if _, err := p.Exec(ctx, `INSERT INTO user_library_access(user_id,root_id) SELECT $1::uuid,root_id FROM shelf_series WHERE id=$2::uuid`, user["id"], id); err != nil {
+			t.Fatal(err)
+		}
+		call("PUT", followPath, followBody, 204)
+		if !strings.Contains(call("GET", "/personal/follows", "", 200), edition) || strings.Contains(check("GET", "/api/v1/personal/follows", "", 200).Body.String(), edition) {
+			t.Fatal("follow isolation")
+		}
+		if _, err := p.Exec(ctx, `DELETE FROM user_library_access WHERE user_id=$1::uuid`, user["id"]); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(call("GET", "/personal/follows", "", 200), edition) {
+			t.Fatal("revoked follow visible")
+		}
 		result := call("GET", "/search/pt?q=test", "", 200)
 		if !strings.Contains(result, liveID) || strings.Contains(result, "private-download") {
 			t.Fatal("live result missing or credential leaked")

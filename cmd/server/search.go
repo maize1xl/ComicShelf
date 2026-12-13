@@ -46,13 +46,13 @@ func searchVariants(raw string) []string {
 
 func (a api) search(g *gin.RouterGroup) {
 	g.GET("/search/capabilities", func(c *gin.Context) {
-		available, enabled := false, false
+		available, enabled, feeds := false, false, false
 		if !c.GetBool("token") {
-			if failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT enabled,enabled AND (EXISTS(SELECT FROM pt_sites WHERE enabled AND search_kind='torznab' AND search_url<>'') OR EXISTS(SELECT FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.enabled AND (f.site_id IS NULL OR s.enabled))) FROM pt_settings`).Scan(&enabled, &available)) {
+			if failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT enabled,enabled AND EXISTS(SELECT FROM pt_sites WHERE enabled AND search_kind='torznab' AND search_url<>''),enabled AND EXISTS(SELECT FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.enabled AND (f.site_id IS NULL OR s.enabled)) FROM pt_settings`).Scan(&enabled, &available, &feeds)) {
 				return
 			}
 		}
-		c.JSON(200, gin.H{"pt": available, "pt_enabled": enabled})
+		c.JSON(200, gin.H{"pt": available || feeds, "pt_enabled": enabled, "follow_feeds": feeds})
 	})
 	g.GET("/search", func(c *gin.Context) {
 		raw := strings.TrimSpace(c.Query("q"))

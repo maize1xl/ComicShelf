@@ -28,7 +28,7 @@ export function request(
 ): Promise<void>;
 export function request<T>(
   path: string,
-  method?: "GET" | "PUT" | "POST",
+  method?: "GET" | "PUT" | "POST" | "DELETE",
   data?: unknown,
 ): Promise<T>;
 export async function request(
