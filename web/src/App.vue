@@ -212,7 +212,7 @@ run(() => admin.load()).then(() => {
       :class="{ 'custom-background': admin.background.custom }"
       aria-hidden="true"
       :style="{
-        backgroundImage: `url('${admin.background.custom ? '/api/v1/appearance/background/image?v=' + admin.background.revision : defaultBackground}')`,
+        backgroundImage: `url('${admin.background.custom ? '/api/v1/appearance/background/image?cs_static=background&v=' + admin.background.revision : defaultBackground}')`,
         opacity:
           (admin.backgroundPreviewOpacity ?? admin.background.opacity) / 100,
       }"

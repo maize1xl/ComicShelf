@@ -64,7 +64,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	r.Use(securityHeaders)
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
-	r.StaticFS("/assets", http.FS(assets))
+	r.Group("/assets", assetHeaders(assets)).StaticFS("", http.FS(assets))
 	r.GET("/", func(c *gin.Context) { c.Header("Cache-Control", "no-cache"); c.FileFromFS("/", http.FS(dist)) })
 	r.GET("/live", func(c *gin.Context) { c.JSON(200, gin.H{"status": "alive"}) })
 	r.GET("/health", func(c *gin.Context) {
@@ -76,6 +76,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
+		mediaHeaders(c)
 		limit := int64(8192)
 		if c.Request.Method == "PUT" && (strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") || c.FullPath() == "/api/v1/account/avatar") {
 			limit = 3 << 20

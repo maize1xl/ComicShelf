@@ -166,11 +166,11 @@ const allLoaded = computed(() =>
 );
 function pageURL(n: number) {
   const s = manifest.value!.source;
-  return `/api/v1/sources/${s.id}/pages/${n}?v=${s.media_version}&retry=${retryKey.value}`;
+  return `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=${retryKey.value}`;
 }
 function epubURL(n: number) {
   const s = manifest.value!.source;
-  return `/api/v1/sources/${s.id}/parts/${page.value}/images/${n}?v=${s.media_version}&retry=${retryKey.value}`;
+  return `/api/v1/sources/${s.id}/parts/${page.value}/images/${n}?cs_static=epub-image&v=${s.media_version}&retry=${retryKey.value}`;
 }
 function handle(e: unknown) {
   if (e instanceof ApiError && e.status === 401) {

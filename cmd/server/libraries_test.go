@@ -91,6 +91,9 @@ func testLibraries(t *testing.T, check func(string, string, string, int) *httpte
 	id := scan("ready")
 	cover := func() []byte {
 		w := check("GET", "/api/v1/sources/"+id+"/cover", "", 200)
+		if w.Header().Get("X-ComicShelf-Resource") != "cover" || w.Header().Get("CDN-Cache-Control") != "no-store" || w.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Fatal("incorrect cover cache policy")
+		}
 		if w.Header().Get("Content-Type") != "image/webp" {
 			t.Fatal("content type")
 		}

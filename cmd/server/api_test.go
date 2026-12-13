@@ -106,6 +106,22 @@ func TestFoundation(t *testing.T) {
 	}
 	check("GET", "/health", "", 200)
 	const api = "/api/v1/"
+	if h := check("GET", api+"status?cs_static=asset", "", 200).Header(); h.Get("X-ComicShelf-Resource") != "" || h.Get("Cache-Control") != "no-store" {
+		t.Fatal("query must not enable CDN caching")
+	}
+	if h := check("GET", api+"account/avatar?cs_static=asset", "", 401).Header(); h.Get("X-ComicShelf-Resource") != "avatar" || h.Get("CDN-Cache-Control") != "no-store" {
+		t.Fatal("private asset headers")
+	}
+	if h := check("GET", "/assets/unknown-12345678.js", "", 404).Header(); h.Get("Cache-Control") != "no-store" {
+		t.Fatal("asset error was cacheable")
+	}
+	_, tail, _ := strings.Cut(check("GET", "/", "", 200).Body.String(), `src="/assets/`)
+	asset, _, _ := strings.Cut(tail, `"`)
+	for _, method := range []string{"GET", "HEAD"} {
+		if h := check(method, "/assets/"+asset, "", 200).Header(); h.Get("X-ComicShelf-Resource") != "asset" || !strings.Contains(h.Get("Cache-Control"), "immutable") {
+			t.Fatal("public asset headers", h)
+		}
+	}
 	check("POST", api+"personal/records/delete", `{"kind":"reading","items":[]}`, 401)
 	check("GET", api+"appearance/background", "", 401)
 	check("GET", api+"appearance/background/image", "", 401)

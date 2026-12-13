@@ -406,7 +406,7 @@ onUnmounted(() => {
           <div class="detail-cover">
             <img
               v-if="detail.custom_cover"
-              :src="`/api/v1/shelf/${detail.id}/cover?v=${detail.revision}`"
+              :src="`/api/v1/shelf/${detail.id}/cover?cs_static=cover&v=${detail.revision}`"
               :alt="detail.title"
             /><SourceCover
               v-else-if="detail.cover"
@@ -808,7 +808,7 @@ onUnmounted(() => {
               <img
                 v-if="w.custom_cover"
                 loading="lazy"
-                :src="`/api/v1/shelf/${w.id}/cover?v=${w.revision}`"
+                :src="`/api/v1/shelf/${w.id}/cover?cs_static=cover&v=${w.revision}`"
                 :alt="w.title"
               /><SourceCover
                 v-else-if="w.cover"

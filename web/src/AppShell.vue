@@ -130,7 +130,7 @@ const heading = computed(
       ?.label || "我的账号",
 );
 const avatar = computed(() =>
-  admin.avatarVersion ? `/api/v1/account/avatar?v=${admin.avatarVersion}` : "",
+  admin.avatarVersion ? `/api/v1/account/avatar?cs_static=avatar&v=${admin.avatarVersion}` : "",
 );
 const initial = computed(() =>
   (admin.displayName || admin.name || "C").slice(0, 1).toUpperCase(),

@@ -32,7 +32,7 @@ const imageURL = computed(
   () =>
     preview.value ||
     (admin.background.custom
-      ? `/api/v1/appearance/background/image?v=${admin.background.revision}`
+      ? `/api/v1/appearance/background/image?cs_static=background&v=${admin.background.revision}`
       : defaultBackground),
 );
 function cancel() {
