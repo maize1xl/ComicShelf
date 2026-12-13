@@ -56,6 +56,18 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 		}
 		return w
 	}
+	for _, user := range []string{reader, librarian} {
+		newSession(user)
+		for _, path := range []string{"/settings/ocr", "/settings/cdn"} {
+			call("GET", path, "", 403)
+			call("PUT", path, `{}`, 403)
+		}
+		for _, path := range []string{"/ai/models", "/ai/model-test", "/sources/" + source + "/text"} {
+			call("POST", path, `{}`, 403)
+		}
+		call("GET", "/sources/"+hiddenSource+"/text", "", 404)
+		call("GET", "/sources/"+hiddenSource+"/pages/1?cs_ticket=invalid", "", 404)
+	}
 	newSession(reader)
 	call("GET", "/appearance/background", "", 200)
 	call("GET", "/appearance/background/image", "", 200)

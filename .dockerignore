@@ -8,11 +8,14 @@
 !cmd/media/render.cjs
 !cmd/media/pdf.cjs
 !cmd/media/check.cjs
+!cmd/media/ocr.cjs
 !cmd/ops/
 !cmd/ops/*.go
 !cmd/server/
 !cmd/server/*.go
 !internal/
+!internal/config/
+!internal/config/*.go
 !internal/db/
 !internal/db/*.go
 !internal/scanner/
