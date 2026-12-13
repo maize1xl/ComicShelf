@@ -169,6 +169,10 @@ func (s aiConfig) chat(ctx context.Context, system string, input any) (string, e
 	if e != nil {
 		return "", errors.New("请重新保存模型密钥")
 	}
+	return s.chatWithKey(ctx, key, system, input)
+}
+
+func (s aiConfig) chatWithKey(ctx context.Context, key, system string, input any) (string, error) {
 	details, _ := json.Marshal(input)
 	body, _ := json.Marshal(map[string]any{"model": s.Model, "messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": string(details)}}})
 	req, e := http.NewRequestWithContext(ctx, "POST", s.Endpoint+"/chat/completions", bytes.NewReader(body))

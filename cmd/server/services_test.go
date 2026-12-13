@@ -89,6 +89,29 @@ func testServices(t *testing.T, p *pgxpool.Pool, check func(string, string, stri
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.URL.Path == "/v1/models" {
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture-model-key" {
+				t.Error("invalid model discovery request")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"z"},{"id":" a "},{"id":"a"},{"id":""},{"id":"fixture-model-key"}]}`)
+			return
+		}
+		if r.URL.Path == "/public/models" {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("unexpected stored key")
+			}
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		if r.URL.Path == "/draft/chat/completions" {
+			var req struct{ Model string }
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "draft" || r.Header.Get("Authorization") != "Bearer draft-key" {
+				w.WriteHeader(401)
+				return
+			}
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"OK"}}]}`)
+			return
+		}
 		if r.URL.Path == "/search/invalid" {
 			w.WriteHeader(503)
 			return
@@ -116,7 +139,26 @@ func testServices(t *testing.T, p *pgxpool.Pool, check func(string, string, stri
 		t.Fatal("disabled AI network request")
 	}
 	settings := fmt.Sprintf(`{"revision":1,"enabled":true,"auto_check":true,"endpoint":%q,"model":"sample","key":"fixture-model-key","search_url":%q}`, srv.URL+"/v1", srv.URL+"/search")
+	draft := fmt.Sprintf(`{"endpoint":%q,"model":"draft","key":"draft-key"}`, srv.URL+"/draft/")
+	check("POST", api+"ai/model-test", draft, 204)
+	check("POST", api+"ai/model-test", strings.Replace(draft, "draft-key", "bad", 1), 502)
 	check("PUT", api+"ai/settings", settings, 204)
+	stored := fmt.Sprintf(`{"endpoint":%q,"revision":2,"model":"sample"}`, srv.URL+"/v1")
+	if got := check("POST", api+"ai/models", stored, 200).Body.String(); got != `["a","z"]` {
+		t.Fatal("invalid model list", got)
+	}
+	check("POST", api+"ai/model-test", stored, 204)
+	check("POST", api+"ai/models", strings.Replace(stored, `"revision":2`, `"revision":1`, 1), 409)
+	changed := strings.Replace(stored, "/v1", "/public", 1)
+	beforeProbe := calls.Load()
+	check("POST", api+"ai/models", changed, 400)
+	if calls.Load() != beforeProbe {
+		t.Fatal("unexpected request to changed endpoint")
+	}
+	if check("POST", api+"ai/models", strings.Replace(changed, "{", `{"clear_key":true,`, 1), 200).Body.String() != "[]" {
+		t.Fatal("empty list")
+	}
+	check("POST", api+"ai/models", stored, 200)
 	check("PUT", api+"ai/settings", settings, 409)
 	if strings.Contains(check("GET", api+"ai/settings", "", 200).Body.String(), "fixture-model-key") {
 		t.Fatal("model key leaked")
