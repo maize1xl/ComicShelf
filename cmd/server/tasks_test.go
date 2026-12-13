@@ -175,6 +175,7 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	}
 	check("PUT", "/api/v1/schedules/"+root, `{"enabled":false,"interval_minutes":60,"revision":3}`, 204)
 	t.Run("missing_sources", func(t *testing.T) { testMissingSources(t, p, check) })
+	t.Run("watch", func(t *testing.T) { testWatch(t, p, check) })
 	enqueue(root) // Intentionally leave a queued job to verify persistence after reopening the pool.
 	check("GET", "/api/v1/security/events?kind=tasks", "", 200)
 	check("GET", "/api/v1/security/events?before=bad", "", 400)

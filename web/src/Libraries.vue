@@ -38,6 +38,8 @@ type Schedule = {
   root_id: string;
   enabled: boolean;
   interval_minutes: number;
+  watch_enabled: boolean;
+  watch_state: "off" | "starting" | "active" | "retry";
   hide_missing: boolean;
   auto_cleanup: boolean;
   retention_days: number;
@@ -45,6 +47,7 @@ type Schedule = {
   next_run_at: string | null;
   last_enqueued_at: string | null;
 };
+const watchLabels = { off: "已关闭", starting: "启动中", active: "监听中", retry: "连接异常，正在重试" };
 const schedules = ref<Schedule[]>([]);
 const scheduleDraft = ref<Schedule | null>(null);
 const scheduleNotice = ref("");
@@ -72,6 +75,7 @@ async function saveSchedule() {
   await request(`schedules/${draft.root_id}`, "PUT", {
     enabled: draft.enabled,
     interval_minutes: draft.interval_minutes,
+    watch_enabled: draft.watch_enabled,
     hide_missing: draft.hide_missing,
     ...(admin.isAdmin ? {
       auto_cleanup: draft.auto_cleanup,
@@ -141,11 +145,14 @@ async function act(fn: () => Promise<void>) {
     error.value = e instanceof ApiError ? e.message : "连接失败，请刷新重试";
   } finally {
     busy.value = false;
-    if (alive && running.value)
-      timer = window.setTimeout(() => act(load), 1800);
+    if (alive && (running.value || schedules.value.some(s => s.watch_enabled || s.enabled))) {
+      const fast = running.value || schedules.value.some(s => s.watch_state === "starting");
+      timer = window.setTimeout(() => act(() => load(true)), fast ? 1800 : 15000);
+    }
   }
 }
-async function load() {
+async function load(poll = false) {
+  const previous = roots.value.find(r => r.id === active.value);
   const [libraries, plans] = await Promise.all([
     request<Library[]>("libraries"),
     request<Schedule[]>("schedules"),
@@ -154,7 +161,9 @@ async function load() {
   schedules.value = plans || [];
   if (!loaded.value) adding.value = !roots.value.length;
   loaded.value = true;
-  if (active.value && !running.value) await details(active.value);
+  const current = roots.value.find(r => r.id === active.value);
+  if (active.value && (!poll || previous?.scanned_at !== current?.scanned_at || previous?.status !== current?.status)
+      && !["queued", "running"].includes(current?.status ?? "")) await details(active.value);
 }
 async function create() {
   await request("libraries", "POST", { name: name.value, path: path.value });
@@ -283,7 +292,9 @@ act(load);
     <div v-if="scheduleMap[r.id]" class="library-schedule">
       <div class="schedule-summary">
         <div>
-          <strong>自动扫描</strong
+          <strong>实时监听</strong>
+          <span>{{ watchLabels[scheduleMap[r.id]!.watch_state] }}</span>
+          <strong>定时同步</strong
           ><span>{{
             scheduleMap[r.id]?.enabled
               ? "每 " + intervalText(scheduleMap[r.id]!.interval_minutes)
@@ -314,13 +325,13 @@ act(load);
         class="schedule-editor"
         @submit.prevent="act(saveSchedule)"
       >
-        <label class="schedule-toggle"
-          ><input
-            type="checkbox"
-            v-model="scheduleDraft.enabled"
-            :disabled="busy"
-          />启用自动扫描</label
-        >
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.watch_enabled" :disabled="busy" />实时监听文件变化
+        </label>
+        <p>启动、重连或文件变化后自动扫描。连续变化会合并处理。NAS 或容器挂载可能漏报，建议同时开启定时同步。</p>
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.enabled" :disabled="busy" />定时同步
+        </label>
         <label
           >扫描间隔（分钟）<input
             type="number"
@@ -332,8 +343,7 @@ act(load);
             :disabled="busy"
         /></label>
         <p>
-          支持 15 分钟至 7
-          天；停机错过的计划只补一次。关闭自动扫描不会取消已创建的任务。
+          支持 15 分钟至 7 天。停机错过的计划只补一次。关闭监听或定时同步后，已创建的任务会继续执行。
         </p>
         <small
           >最近调度

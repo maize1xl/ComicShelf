@@ -193,7 +193,9 @@ func (a api) management(c *gin.Context) {
 	}
 }
 func (a api) listSchedules(c *gin.Context) {
-	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,coalesce(s.hide_missing,true) AS hide_missing,coalesce(s.auto_cleanup,false) AS auto_cleanup,coalesce(s.retention_days,0) AS retention_days,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.watch_enabled,false) AS watch_enabled,
+ CASE WHEN NOT coalesce(s.watch_enabled,false) THEN 'off' WHEN s.watch_checked_at IS NULL OR s.watch_checked_at < now()-interval '90 seconds' THEN 'starting' ELSE s.watch_state END AS watch_state,
+ coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,coalesce(s.hide_missing,true) AS hide_missing,coalesce(s.auto_cleanup,false) AS auto_cleanup,coalesce(s.retention_days,0) AS retention_days,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
 	if failed(c, e) {
 		return
 	}
@@ -206,6 +208,7 @@ func (a api) saveSchedule(c *gin.Context) {
 	var in struct {
 		Enabled  bool  `json:"enabled"`
 		Minutes  int   `json:"interval_minutes"`
+		Watch    *bool `json:"watch_enabled"`
 		Hide     *bool `json:"hide_missing"`
 		Cleanup  *bool `json:"auto_cleanup"`
 		Days     *int  `json:"retention_days"`
@@ -237,9 +240,12 @@ func (a api) saveSchedule(c *gin.Context) {
 		return
 	}
 	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),
+ watch_enabled=coalesce($8::boolean,watch_enabled),
+ watch_pending_at=CASE WHEN $8=false THEN NULL ELSE watch_pending_at END,
+ watch_checked_at=CASE WHEN $8 IS NOT NULL AND $8<>watch_enabled THEN NULL ELSE watch_checked_at END,
  hide_missing=coalesce($5,hide_missing),auto_cleanup=coalesce($6,auto_cleanup),retention_days=coalesce($7,retention_days),
  next_run_at=CASE WHEN NOT $2 THEN NULL WHEN enabled AND interval_minutes=$3 THEN next_run_at ELSE now()+make_interval(mins=>$3) END
- WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision, in.Hide, in.Cleanup, in.Days)
+ WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision, in.Hide, in.Cleanup, in.Days, in.Watch)
 	if failed(c, e) {
 		return
 	}
@@ -302,6 +308,27 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 		}
 		_, e = tx.Exec(ctx, `UPDATE scan_schedules SET next_run_at=now()+make_interval(mins=>interval_minutes),last_enqueued_at=now() WHERE root_id=$1::uuid`, root)
 		if e != nil {
+			return nil, e
+		}
+	}
+	// A queued scan covers earlier changes. A running scan may have passed
+	// the changed file already, so leave its pending marker for the next claim.
+	rows, e = tx.Query(ctx, `SELECT s.root_id::text FROM scan_schedules s
+ WHERE watch_enabled AND watch_pending_at <= now()-interval '4 seconds'
+ AND NOT EXISTS (SELECT FROM scan_tasks t WHERE t.root_id=s.root_id AND t.state='running')
+ ORDER BY watch_pending_at LIMIT 100 FOR UPDATE OF s`)
+	if e != nil {
+		return nil, e
+	}
+	roots, e = pgx.CollectRows(rows, pgx.RowTo[string])
+	if e != nil {
+		return nil, e
+	}
+	for _, root := range roots {
+		if _, _, e = enqueueTask(ctx, tx, root, "watch", pgtype.UUID{}); e != nil {
+			return nil, e
+		}
+		if _, e = tx.Exec(ctx, `UPDATE scan_schedules SET watch_pending_at=NULL WHERE root_id=$1::uuid`, root); e != nil {
 			return nil, e
 		}
 	}

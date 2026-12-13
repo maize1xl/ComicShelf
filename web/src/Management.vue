@@ -112,7 +112,8 @@ const labels: Record<string, string> = {
 const triggers: Record<string, string> = {
   manual: "手动扫描",
   pt: "PT完成入库",
-  schedule: "计划扫描",
+  schedule: "定时同步",
+  watch: "文件监听",
   retry: "手动重试",
 };
 const totals = computed(() =>

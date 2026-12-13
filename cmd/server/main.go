@@ -21,7 +21,7 @@ import (
 )
 
 const appVersion = "0.15.0-dev"
-const schemaVersion = 22
+const schemaVersion = 23
 const migrationLock int64 = 318704011
 
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
@@ -143,7 +143,16 @@ func run() error {
 	}()
 	pushDone := make(chan struct{})
 	go func() { defer close(pushDone); (api{pool: pool}).runPush(workerCtx) }()
-	defer func() { stopWorker(); <-workerDone; <-ptDone; <-aiDone; <-pushDone }()
+	watchDone := make(chan struct{})
+	go func() { defer close(watchDone); (api{pool: pool}).runWatchers(workerCtx) }()
+	defer func() {
+		stopWorker()
+		<-workerDone
+		<-ptDone
+		<-aiDone
+		<-pushDone
+		<-watchDone
+	}()
 	addr := os.Getenv("COMICSHELF_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
