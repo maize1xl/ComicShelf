@@ -25,7 +25,7 @@ type Metadata struct {
 
 var (
 	bracket   = regexp.MustCompile(`\[([^\[\]]+)\]`)
-	numbering = regexp.MustCompile(`(?i)(vol(?:ume)?|chap(?:ter)?|ch)[. _-]*(\d+(?:\.\d+)?)(?:\s*[-~～至]\s*(?:vol|chap|ch)?[. _]*(\d+(?:\.\d+)?))?\s*$`)
+	numbering = regexp.MustCompile(`(?i)(vol(?:ume)?|chap(?:ter)?|ch)[. _-]*(\d+(?:\.\d+)?)(?:\s*[-–—~～至〜]\s*(?:vol(?:ume)?|chap(?:ter)?|ch)?[. _]*(\d+(?:\.\d+)?))?\s*$`)
 	east      = regexp.MustCompile(`第?([0-9]+(?:\.[0-9]+)?|[零〇一二三四五六七八九十百两]+)([卷巻册冊话話])$`)
 	suffix    = regexp.MustCompile(`(?i)(?:\s+|_+|^)([上中下]?[册冊巻卷]?\s*)?\(?(\d{1,4})\)?(?:end)?$`)
 	special   = regexp.MustCompile(`(?:^|\s+)(上|中|下|番外\d*|外传|外傳|特典)[册冊巻卷]?$`)
@@ -91,6 +91,8 @@ func Guess(p, format string) Metadata {
 	for _, t := range tags {
 		x := strings.TrimSpace(t[1])
 		switch {
+		case sequenceTag(x):
+			m.Declared = x
 		case declared.MatchString(x):
 			m.Declared = x
 			if strings.HasSuffix(x, "完") {
@@ -112,11 +114,21 @@ func Guess(p, format string) Metadata {
 		}
 	}
 	stem := endMark.ReplaceAllString(bracket.ReplaceAllString(base, ""), "")
-	stem = strings.TrimSpace(stem)
+	stem = SequenceStem(stem)
+	for _, tag := range filetags {
+		v := SequenceStem(tag[1])
+		if sequenceTag(v) && !east.MatchString(stem) && !numbering.MatchString(stem) {
+			stem = strings.TrimSpace(stem + " " + v)
+			break
+		}
+	}
 	if stem == "" && len(filetags) > 0 && declared.MatchString(filetags[len(filetags)-1][1]) {
 		stem = filetags[len(filetags)-1][1]
 	}
+	prefix, unit, sequence, collection := Collection(stem)
 	switch {
+	case collection:
+		stem, m.Kind, m.Number = prefix, unit, sequence
 	case numbering.MatchString(stem):
 		a := numbering.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])

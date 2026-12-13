@@ -3,6 +3,7 @@ package main
 import (
 	"comicshelf/internal/db"
 	"context"
+	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,7 +58,7 @@ func (idx followIndex) record(ctx context.Context, tx pgx.Tx, item, title, langu
 	}
 	name, r := parseRelease(title)
 	for _, t := range idx[name] {
-		if language != "unknown" && t.Language != "unknown" && language != t.Language || !r.newer(t.Owned) {
+		if language != "unknown" && t.Language != "unknown" && language != t.Language || !r.needed(t.Owned) {
 			continue
 		}
 		// Keep alternative sources available, but notify once per numbered release and language.
@@ -76,6 +77,7 @@ func (idx followIndex) record(ctx context.Context, tx pgx.Tx, item, title, langu
 
 func (a api) followRoutes(g *gin.RouterGroup) {
 	g.GET("/personal/follows", a.followHandler)
+	g.GET("/personal/follows/:id/gaps", a.gapSearch)
 	g.PUT("/personal/follows/:id", a.followHandler)
 	g.DELETE("/personal/follows/:id", a.followHandler)
 }
@@ -93,15 +95,35 @@ func (a api) followHandler(c *gin.Context) {
 	}
 	user := c.MustGet("admin").(db.AdminRow).ID
 	if c.Request.Method == "GET" {
-		rows, err := a.pool.Query(c.Request.Context(), `SELECT t.id::text AS series_id,coalesce(nullif(t.chinese_title,''),t.title) AS title,e.id::text AS edition_id,e.name AS edition,e.publisher,`+followLanguage+` AS language,f.enabled,
+		rows, err := a.pool.Query(c.Request.Context(), `SELECT t.id::text AS series_id,coalesce(nullif(t.chinese_title,''),t.title) AS title,e.id::text AS edition_id,e.name AS edition,e.publisher,`+followLanguage+` AS language,f.enabled,(`+followOwned+`)::text AS owned,
  coalesce((SELECT jsonb_agg(x) FROM (SELECT i.id::text AS id,i.title,m.kind,m.number,m.language,EXISTS(SELECT FROM pt_downloads d JOIN pt_download_requests q ON q.download_id=d.id WHERE d.item_id=i.id AND q.user_id=f.user_id) AS requested`+activeMatch+` ORDER BY m.created_at DESC,i.id LIMIT 50) x),'[]') AS matches`+followFrom+` AND f.user_id=$1 AND ($2='' OR t.id=nullif($2,'')::uuid) AND (SELECT enabled FROM pt_settings) AND `+scopeSQL(c, "t.root_id")+` ORDER BY f.since DESC`, user, id)
 		if failed(c, err) {
 			return
 		}
 		out, err := pgx.CollectRows(rows, pgx.RowToMap)
-		if !failed(c, err) {
-			c.JSON(200, out)
+		if failed(c, err) {
+			return
 		}
+		for _, row := range out {
+			var owned []releaseNumber
+			if failed(c, json.Unmarshal([]byte(row["owned"].(string)), &owned)) {
+				return
+			}
+			delete(row, "owned")
+			row["gaps"] = missingNumbers(owned).labels()
+			if matches, ok := row["matches"].([]any); ok {
+				keep := matches[:0]
+				for _, v := range matches {
+					m := v.(map[string]any)
+					r := releaseNumber{m["kind"].(string), m["number"].(string)}
+					if m["requested"] == true || r.needed(owned) {
+						keep = append(keep, v)
+					}
+				}
+				row["matches"] = keep
+			}
+		}
+		c.JSON(200, out)
 		return
 	}
 	a.ptGuard(c, true, func(ctx context.Context, conn *pgxpool.Conn, _ ptConfig) {

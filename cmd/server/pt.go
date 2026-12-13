@@ -31,18 +31,19 @@ func pageNumber(c *gin.Context, key string) int {
 const ptLockID = 318704090
 
 type ptConfig struct {
-	Enabled     bool   `json:"enabled"`
-	URL         string `json:"downloader_url"`
-	Username    string `json:"username"`
-	Password    string `json:"-"`
-	HasPassword bool   `json:"has_password"`
-	SavePath    string `json:"save_path"`
-	Revision    int64  `json:"revision"`
+	Limits      downloadLimits `json:"download_limits"`
+	Enabled     bool           `json:"enabled"`
+	URL         string         `json:"downloader_url"`
+	Username    string         `json:"username"`
+	Password    string         `json:"-"`
+	HasPassword bool           `json:"has_password"`
+	SavePath    string         `json:"save_path"`
+	Revision    int64          `json:"revision"`
 }
 
 func ptLoad(ctx context.Context, c *pgxpool.Conn) (ptConfig, error) {
 	var s ptConfig
-	e := c.QueryRow(ctx, `SELECT enabled,downloader_url,username,password,save_path,revision FROM pt_settings`).Scan(&s.Enabled, &s.URL, &s.Username, &s.Password, &s.SavePath, &s.Revision)
+	e := c.QueryRow(ctx, `SELECT enabled,downloader_url,username,password,save_path,revision,download_limits FROM pt_settings`).Scan(&s.Enabled, &s.URL, &s.Username, &s.Password, &s.SavePath, &s.Revision, &s.Limits)
 	s.HasPassword = s.Password != ""
 	return s, e
 }
@@ -266,12 +267,13 @@ func (a api) pt(g *gin.RouterGroup) {
 }
 func (a api) ptSaveSettings(c *gin.Context) {
 	var in struct {
-		Enabled  bool    `json:"enabled"`
-		URL      string  `json:"downloader_url"`
-		Username string  `json:"username"`
-		Password *string `json:"password"`
-		SavePath string  `json:"save_path"`
-		Revision int64   `json:"revision"`
+		Limits   *downloadLimits `json:"download_limits"`
+		Enabled  bool            `json:"enabled"`
+		URL      string          `json:"downloader_url"`
+		Username string          `json:"username"`
+		Password *string         `json:"password"`
+		SavePath string          `json:"save_path"`
+		Revision int64           `json:"revision"`
 	}
 	if c.ShouldBindJSON(&in) != nil || in.Revision < 1 || len(in.Username) > 200 || len(in.SavePath) > 2048 || in.Password != nil && len(*in.Password) > 2048 {
 		fail(c, 400, "配置格式无效")
@@ -290,7 +292,14 @@ func (a api) ptSaveSettings(c *gin.Context) {
 		if in.Password != nil {
 			password = *in.Password
 		}
-		tag, e := conn.Exec(ctx, `UPDATE pt_settings SET enabled=$1,downloader_url=$2,username=$3,password=$4,save_path=$5,revision=revision+1 WHERE revision=$6`, in.Enabled, in.URL, strings.TrimSpace(in.Username), password, strings.TrimSpace(in.SavePath), in.Revision)
+		if in.Limits != nil {
+			if !in.Limits.valid() {
+				fail(c, 400, "下载限制超出允许范围")
+				return
+			}
+			s.Limits = *in.Limits
+		}
+		tag, e := conn.Exec(ctx, `UPDATE pt_settings SET enabled=$1,downloader_url=$2,username=$3,password=$4,save_path=$5,revision=revision+1,download_limits=$7 WHERE revision=$6`, in.Enabled, in.URL, strings.TrimSpace(in.Username), password, strings.TrimSpace(in.SavePath), in.Revision, s.Limits)
 		if failed(c, e) {
 			return
 		}
@@ -458,6 +467,7 @@ func (a api) ptDownload(c *gin.Context) {
 	var in struct {
 		Confirm  bool
 		Follow   string `json:"follow"`
+		Gap      bool   `json:"gap"`
 		Expected string `json:"expected_title"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
@@ -471,7 +481,20 @@ func (a api) ptDownload(c *gin.Context) {
 			fail(c, 404, "资源不存在")
 			return
 		}
-		if in.Follow != "" {
+		if in.Gap {
+			if !validUUID(in.Follow) || title != in.Expected {
+				fail(c, 409, "请刷新补缺候选")
+				return
+			}
+			offers, ok := gapOffers(c, ctx, conn, in.Follow, c.Param("id"))
+			if !ok {
+				return
+			}
+			if len(offers) == 0 {
+				fail(c, 409, "缺卷已覆盖、已申请或候选已失效")
+				return
+			}
+		} else if in.Follow != "" {
 			if !validUUID(in.Follow) {
 				fail(c, 400, "追更编号无效")
 				return
@@ -484,9 +507,19 @@ func (a api) ptDownload(c *gin.Context) {
 			}
 			_, number := parseRelease(title)
 			lang := ptLanguage(title)
-			if e == pgx.ErrNoRows || title != in.Expected || !number.newer(owned) || (language != "unknown" && lang != "unknown" && language != lang) {
+			if e == pgx.ErrNoRows || title != in.Expected || !number.needed(owned) || (language != "unknown" && lang != "unknown" && language != lang) {
 				fail(c, 409, "追更资源已变化，请刷新后重试")
 				return
+			}
+			if !number.newer(owned) {
+				offers, ok := gapOffers(c, ctx, conn, in.Follow, c.Param("id"))
+				if !ok {
+					return
+				}
+				if len(offers) == 0 {
+					fail(c, 409, "该缺卷已申请或不再符合补缺条件")
+					return
+				}
 			}
 		}
 		if !in.Confirm {
@@ -502,8 +535,11 @@ func (a api) ptDownload(c *gin.Context) {
 			fail(c, 400, "请先配置下载器和下载保存目录")
 			return
 		}
+		if !s.Limits.allow(ctx, conn, c) {
+			return
+		}
 		var id string
-		e = conn.QueryRow(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,$4 FROM download ON CONFLICT DO NOTHING) SELECT id::text FROM download`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
+		e = conn.QueryRow(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id), requester AS (INSERT INTO pt_download_requests(download_id,user_id,charged_bytes) SELECT d.id,$4,greatest(i.size_bytes,0) FROM download d JOIN pt_items i ON i.id=$1::uuid ON CONFLICT DO NOTHING) SELECT id::text FROM download`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
 		if failed(c, e) {
 			return
 		}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"comicshelf/internal/db"
 	"comicshelf/internal/scanner"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -110,6 +111,8 @@ func validUUID(s string) bool { var id pgtype.UUID; return id.Scan(s) == nil && 
 func (a api) shelf(g *gin.RouterGroup) {
 	g.GET("/shelf", a.listShelf)
 	g.GET("/shelf/:id", a.shelfDetail)
+	g.PUT("/personal/collections/:id", a.collectionPreference)
+	g.DELETE("/personal/collections/:id", a.collectionPreference)
 	g.PUT("/shelf/:id", a.updateSeries)
 	g.PUT("/shelf/:id/structure", a.structureSeries)
 	g.GET("/shelf/:id/cover", func(c *gin.Context) {
@@ -189,7 +192,7 @@ func (a api) shelfDetail(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	rows, e = a.pool.Query(c.Request.Context(), `SELECT b.id::text,b.number,b.kind,b.position,e.id::text AS edition_id,e.name AS edition,e.publisher,e.language,s.id::text AS source_id,s.relative_path AS path,s.format,s.page_count AS pages,jsonb_array_length(s.entries) AS parts,s.missing,s.issue FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=$1::uuid ORDER BY b.position,e.name,e.publisher,e.language,b.number,s.relative_path`, id)
+	rows, e = a.pool.Query(c.Request.Context(), `SELECT b.id::text,b.number,b.kind,b.position,e.id::text AS edition_id,e.name AS edition,e.publisher,e.language,s.id::text AS source_id,s.relative_path AS path,s.format,s.page_count AS pages,jsonb_array_length(s.entries) AS parts,s.missing,s.issue,(NOT s.missing AND s.issue='' AND (s.page_count>0 OR s.format='EPUB' AND jsonb_array_length(s.entries)>0)) AS readable FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=$1::uuid ORDER BY b.position,e.name,e.publisher,e.language,b.number,s.relative_path`, id)
 	if failed(c, e) {
 		return
 	}
@@ -197,14 +200,13 @@ func (a api) shelfDetail(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	var candidates []*book
-	for _, v := range books {
-		candidates = append(candidates, &book{ID: v["source_id"].(string), Path: v["path"].(string), Metadata: scanner.Metadata{Title: item["title"].(string), Edition: v["edition_id"].(string), Kind: v["kind"].(string), Number: v["number"].(string)}})
+	gaps, links := shelfCoverage(books)
+	var prefer bool
+	if !c.GetBool("token") && failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT FROM collection_preferences WHERE user_id=$1 AND series_id=$2::uuid)`, c.MustGet("admin").(db.AdminRow).ID, id).Scan(&prefer)) {
+		return
 	}
-	gaps := []string{}
-	if groups := groupBooks(candidates); len(groups) > 0 && groups[0].Gaps != nil {
-		gaps = groups[0].Gaps
-	}
+	item["prefer_collections"] = prefer
+	item["collection_links"] = links
 	item["volumes"] = books
 	item["gaps"] = gaps
 	c.JSON(200, item)

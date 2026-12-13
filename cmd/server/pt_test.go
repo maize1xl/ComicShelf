@@ -245,7 +245,11 @@ func testPT(t *testing.T, p *pgxpool.Pool, check func(string, string, string, in
 	var cfg ptConfig
 	must(json.Unmarshal(check("GET", "/api/v1/pt/settings", "", 200).Body.Bytes(), &cfg))
 	body := fmt.Sprintf(`{"enabled":true,"downloader_url":%q,"username":"fixture","password":"secret","save_path":%q,"revision":%d}`, server.URL, dir, cfg.Revision)
-	check("PUT", "/api/v1/pt/settings", body, 204)
+	check("PUT", "/api/v1/pt/settings", strings.Replace(body, "{", `{"download_limits":{"daily":-1},`, 1), 400)
+	check("PUT", "/api/v1/pt/settings", strings.Replace(body, "{", `{"download_limits":{"daily":10},`, 1), 204)
+	if !strings.Contains(check("GET", "/api/v1/pt/settings", "", 200).Body.String(), `"daily":10`) {
+		t.Fatal("download limits missing")
+	}
 	check("PUT", "/api/v1/pt/settings", body, 409)
 	check("POST", "/api/v1/pt/test", "{}", 200)
 	body = fmt.Sprintf(`{"name":"test","kind":"rss","url":%q,"keyword":"Comic","enabled":true,"interval_minutes":15,"root_id":%q}`, server.URL+"/rss?passkey=secret", root)
@@ -316,6 +320,7 @@ func testPT(t *testing.T, p *pgxpool.Pool, check func(string, string, string, in
 		t.Fatal("duplicate or missing notice")
 	}
 	preview := fmt.Sprintf(`{"follow":%q,"expected_title":%q,"confirm":false}`, series, followed[0].Matches[0].Title)
+	testGapFlow(t, p, check, series, edition, root, item, preview)
 	check("PUT", followPath, strings.Replace(followBody, "true", "false", 1), 204)
 	check("POST", "/api/v1/pt/items/"+item+"/download", preview, 409)
 	check("PUT", followPath, followBody, 204)

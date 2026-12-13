@@ -71,7 +71,26 @@ type Volume = {
   missing: boolean;
   issue: string;
 };
-type Detail = Work & { volumes: Volume[]; gaps: string[] };
+type Detail = Work & {
+  volumes: Volume[];
+  gaps: string[];
+  collection_links: Record<string, string>;
+  prefer_collections: boolean;
+};
+async function toggleCollections(d: Detail) {
+  saving.value = true;
+  try {
+    await request(
+      "personal/collections/" + d.id,
+      d.prefer_collections ? "DELETE" : "PUT",
+    );
+    d.prefer_collections = !d.prefer_collections;
+  } catch (e) {
+    handle(e);
+  } finally {
+    saving.value = false;
+  }
+}
 const admin = useAdmin(),
   roots = ref<{ id: string; name: string }[]>([]),
   items = ref<Work[]>([]),
@@ -118,7 +137,11 @@ const pages = computed(() => Math.max(1, Math.ceil(total.value / size)));
 const volumes = computed(
   () =>
     detail.value?.volumes.filter(
-      (v, i, a) => a.findIndex((x) => x.id === v.id) === i,
+      (v, i, a) =>
+        a.findIndex((x) => x.id === v.id) === i &&
+        (edit.value ||
+          !detail.value?.prefer_collections ||
+          !detail.value.collection_links[v.id]),
     ) || [],
 );
 const filtersOpen = ref(false);
@@ -528,6 +551,25 @@ onUnmounted(() => {
         <div class="volume-heading">
           <h2>卷册与版本</h2>
           <small>同卷多来源保留，可展开查看</small>
+        </div>
+        <div
+          v-if="
+            !edit &&
+            (detail.prefer_collections ||
+              Object.keys(detail.collection_links || {}).length)
+          "
+          class="action-row"
+        >
+          <button :disabled="saving" @click="toggleCollections(detail)">
+            {{ detail.prefer_collections ? "恢复单卷显示" : "优先显示合集" }}
+          </button>
+          <small
+            >同版本可折叠
+            {{
+              Object.keys(detail.collection_links).length
+            }}
+            本单册。按编号和平均页数推断，未逐页核对。原文件和阅读记录保留。</small
+          >
         </div>
         <p v-for="gap in detail.gaps" :key="gap" class="shelf-alert">
           {{ gap.replace(/[a-f0-9-]{36}\s*/i, "") }}（按已有卷号推断）

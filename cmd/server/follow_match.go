@@ -12,7 +12,7 @@ const followNum = `([0-9]{1,6}(?:\.[0-9]{1,3})?|[零〇一二三四五六七八�
 
 var (
 	followEast    = regexp.MustCompile(`(全|第)?\s*` + followNum + `(?:\s*[-–—~至]\s*第?` + followNum + `)?\s*([卷巻册冊话話])$`)
-	followWest    = regexp.MustCompile(`(?i)(vol(?:ume)?|ch(?:ap(?:ter)?)?)[. _-]*` + followNum + `(?:\s*[-–—~至]\s*(?:vol\.?|ch\.?)?\s*` + followNum + `)?$`)
+	followWest    = regexp.MustCompile(`(?i)(vol(?:ume)?|ch(?:ap(?:ter)?)?)[. _-]*` + followNum + `(?:\s*[-–—~至]\s*(?:(?:vol(?:ume)?|ch(?:ap(?:ter)?)?)\.?)?\s*` + followNum + `)?$`)
 	followSpecial = regexp.MustCompile(`(番外篇?|特别篇|特別篇|特典)\s*(\d*)$`)
 	followTag     = regexp.MustCompile(`\[([^\[\]]+)\]`)
 	followExt     = regexp.MustCompile(`(?i)\.(cb[rz]|zip|rar|pdf|epub)$`)
@@ -21,7 +21,7 @@ var (
 type releaseNumber struct{ Kind, Number string }
 
 func (r releaseNumber) end() float64 {
-	parts := strings.Split(strings.NewReplacer("-", "–", "~", "–", "～", "–", "至", "–", "—", "–").Replace(r.Number), "–")
+	parts := strings.Split(rangeSeparators.Replace(r.Number), "–")
 	if len(parts) > 2 {
 		return 0
 	}
@@ -45,20 +45,25 @@ func parseRelease(raw string) (string, releaseNumber) {
 	s = followExt.ReplaceAllString(strings.TrimSpace(s), "")
 	var labels []string
 	s = followTag.ReplaceAllStringFunc(s, func(tag string) string {
-		v := strings.TrimSpace(tag[1 : len(tag)-1])
-		if followEast.FindString(v) == v || followWest.FindString(v) == v || followSpecial.FindString(v) == v {
+		v := scanner.SequenceStem(tag[1 : len(tag)-1])
+		prefix, _, _, collection := scanner.Collection(v)
+		if collection && prefix == "" || followEast.FindString(v) == v || followWest.FindString(v) == v || followSpecial.FindString(v) == v {
 			return " " + v + " "
 		}
 		labels = append(labels, v)
 		return " "
 	})
-	s = strings.TrimSpace(s)
+	s = scanner.SequenceStem(s)
 	var r releaseNumber
 	m := followEast.FindStringSubmatch(s)
 	if m == nil {
 		m = followWest.FindStringSubmatch(s)
 	}
-	if m != nil {
+	if prefix, kind, num, ok := scanner.Collection(s); ok {
+		r = releaseNumber{kind, num}
+		s = prefix
+		m = []string{""}
+	} else if m != nil {
 		r.Kind = "卷"
 		if len(m) == 5 && strings.ContainsAny(m[4], "话話") || strings.HasPrefix(strings.ToLower(m[1]), "ch") {
 			r.Kind = "话"

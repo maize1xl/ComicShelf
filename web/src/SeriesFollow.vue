@@ -13,6 +13,9 @@ type Match = {
   title: string;
   language: string;
   requested: boolean;
+  fills?: string;
+  source?: string;
+  site?: boolean;
   kind: string;
   number: string;
 };
@@ -21,6 +24,7 @@ type Follow = Edition & {
   title: string;
   enabled: boolean;
   matches: Match[];
+  gaps: string[];
 };
 const props = defineProps<{ seriesId?: string; volumes?: Edition[] }>();
 const emit = defineEmits<{ open: [id: string] }>();
@@ -54,12 +58,33 @@ function label(v: Edition) {
     .join(" · ");
 }
 const path = "personal/follows";
-async function load() {
-  const caps = await request<{ pt_enabled: boolean; follow_feeds: boolean }>(
-    "search/capabilities",
+const live = ref(false),
+  results = ref<Record<string, Match[]>>({}),
+  failedSites = ref<Record<string, number>>({});
+async function gaps(f: Follow, online = false) {
+  failedSites.value[f.series_id] = 0;
+  if (online) {
+    const r = await request<{ sources: { status: string }[] }>(
+      "search/pt?q=" + encodeURIComponent(f.title),
+    );
+    failedSites.value[f.series_id] = r.sources.filter(
+      (x) => x.status !== "ok",
+    ).length;
+  }
+  results.value[f.series_id] = await request<Match[]>(
+    path + "/" + f.series_id + "/gaps",
   );
+}
+async function load() {
+  results.value = {};
+  const caps = await request<{
+    pt_enabled: boolean;
+    follow_feeds: boolean;
+    live_search: boolean;
+  }>("search/capabilities");
   active.value = caps.pt_enabled;
   feeds.value = caps.follow_feeds;
+  live.value = caps.live_search;
   rows.value = active.value
     ? await request<Follow[]>(
         path + (props.seriesId ? "?series=" + props.seriesId : ""),
@@ -95,6 +120,7 @@ async function download(f: Follow, m: Match, confirm: boolean) {
   await request(`pt/items/${m.id}/download`, "POST", {
     confirm,
     follow: f.series_id,
+    gap: !!m.fills,
     expected_title: m.title,
   });
   if (confirm) await load();
@@ -129,7 +155,7 @@ onMounted(() => run(load));
         >
           <BellRing :size="16" />开启追更
         </button>
-        <small>仅提醒新发现的卷、话和特别篇，下载需确认。</small>
+        <small>自动匹配新卷、缺卷、话和特别篇，下载需确认。</small>
       </div>
       <p v-if="!feeds">暂无启用的 PT 订阅，启用后开始匹配。</p>
       <p v-if="!seriesId && !rows.length">
@@ -138,8 +164,9 @@ onMounted(() => run(load));
       <div v-for="f in rows" :key="f.series_id" class="follow-card">
         <div class="action-row">
           <button v-if="!seriesId" @click="emit('open', f.series_id)">
-            {{ f.title }}</button
-          ><strong>{{ f.enabled ? "追更中" : "已暂停" }}</strong
+            {{ f.title }}</button><strong>{{
+            f.enabled ? "追更中" : "已暂停"
+          }}</strong
           ><small>{{ label(f) }}</small>
           <button
             :disabled="busy"
@@ -169,6 +196,58 @@ onMounted(() => run(load));
           >
             确认取消</button
           ><button @click="removing = ''">保留追更</button>
+        </div>
+        <div v-if="f.gaps?.length" class="gap-box">
+          <strong>待补齐 · {{ f.gaps.join("、") }}</strong>
+          <div v-if="f.enabled" class="action-row">
+            <button :disabled="busy" @click="run(() => gaps(f))">
+              查找已有候选
+            </button>
+            <button
+              v-if="live"
+              :disabled="busy"
+              @click="run(() => gaps(f, true))"
+            >
+              实时搜索补缺
+            </button>
+            <small v-if="live"
+              >实时搜索会将作品名发送至已启用的搜索站点。</small
+            >
+          </div>
+          <template v-if="results[f.series_id]">
+            <small v-if="failedSites[f.series_id]"
+              >{{ failedSites[f.series_id] }} 个站点暂时不可用</small
+            >
+            <p v-if="!results[f.series_id]?.length">
+              暂无可用补缺资源，已申请的卷册会自动排除。
+            </p>
+            <div class="match" v-for="m in results[f.series_id]" :key="m.id">
+              <div>
+                {{ m.title
+                }}<small
+                  >{{ m.site ? "站点搜索记录" : "订阅历史" }} · {{ m.source }} ·
+                  {{ languages[m.language] }} · 可补第 {{ m.fills }}
+                  {{ m.kind }}</small
+                >
+              </div>
+              <div v-if="preview === f.series_id + m.id" class="action-row">
+                <button
+                  class="primary"
+                  :disabled="busy"
+                  @click="run(() => download(f, m, true))"
+                >
+                  确认下载完整资源</button
+                ><button @click="preview = ''">返回</button>
+              </div>
+              <button
+                v-else
+                :disabled="busy"
+                @click="run(() => download(f, m, false))"
+              >
+                申请补缺
+              </button>
+            </div>
+          </template>
         </div>
         <details v-if="f.matches.length">
           <summary>

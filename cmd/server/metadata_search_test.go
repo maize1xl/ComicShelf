@@ -142,6 +142,8 @@ func testMetadataSearch(t *testing.T, p *pgxpool.Pool, check func(string, string
 		followPath := "/personal/follows/" + id
 		followBody := fmt.Sprintf(`{"edition_id":%q,"enabled":true}`, edition)
 		call("PUT", followPath, followBody, 404)
+		call("PUT", "/personal/collections/"+id, "", 404)
+		call("GET", followPath+"/gaps", "", 404)
 		if _, err := p.Exec(ctx, `INSERT INTO user_library_access(user_id,root_id) SELECT $1::uuid,root_id FROM shelf_series WHERE id=$2::uuid`, user["id"], id); err != nil {
 			t.Fatal(err)
 		}
@@ -171,6 +173,24 @@ func testMetadataSearch(t *testing.T, p *pgxpool.Pool, check func(string, string
 		preview := call("POST", "/pt/items/"+itemID+"/download", `{"confirm":false}`, 200)
 		if strings.Contains(preview, "save_path") || strings.Contains(preview, "root_id") {
 			t.Fatal("server configuration leaked in download preview")
+		}
+		for _, limits := range []string{`{"daily":1}`, `{"active":1}`, `{"seconds":60}`, `{"mib":1}`} {
+			if _, err := p.Exec(ctx, `UPDATE pt_settings SET download_limits=$1::jsonb`, limits); err != nil {
+				t.Fatal(err)
+			}
+			call("POST", "/pt/items/"+liveID+"/download", `{"confirm":true}`, 202)
+			call("POST", "/pt/items/"+itemID+"/download", `{"confirm":false}`, 200)
+			call("POST", "/pt/items/"+itemID+"/download", `{"confirm":true}`, 429)
+		}
+		if _, err := p.Exec(ctx, `UPDATE pt_items SET size_bytes=1048576 WHERE id=$1::uuid`, itemID); err != nil {
+			t.Fatal(err)
+		}
+		call("POST", "/pt/items/"+itemID+"/download", `{"confirm":true}`, 429)
+		if _, err := p.Exec(ctx, `UPDATE pt_settings SET download_limits='{}'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Exec(ctx, `UPDATE pt_items SET size_bytes=0 WHERE id=$1::uuid`, itemID); err != nil {
+			t.Fatal(err)
 		}
 		call("POST", "/pt/items/"+itemID+"/download", `{"confirm":true}`, 202)
 		for _, path := range []string{"/pt/overview", "/pt/settings", "/pt/sites", "/pt/feeds", "/classification/rules", "/ai/settings", "/ai/reviews", "/pt/cookie-config"} {

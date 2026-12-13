@@ -56,6 +56,12 @@ import PTRules from "./PTRules.vue";
 import CookieSettings from "./CookieSettings.vue";
 type Config = {
   enabled: boolean;
+  download_limits: {
+    daily: number;
+    mib: number;
+    active: number;
+    seconds: number;
+  };
   downloader_url: string;
   username: string;
   has_password: boolean;
@@ -346,8 +352,7 @@ onMounted(() => run(load));
         <div class="pt-current">
           <component :is="current.icon" :size="18" />
           <div>
-            <strong>{{ current.name }}</strong
-            ><small>{{ current.hint }}</small>
+            <strong>{{ current.name }}</strong><small>{{ current.hint }}</small>
           </div>
         </div>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -457,6 +462,48 @@ onMounted(() => run(load));
                 aria-label="下载器保存目录"
                 placeholder="下载器所在机器的目录，不是本站Windows路径"
             /></label>
+            <h3>用户下载限制</h3>
+            <p>
+              普通读者和资源管理员按账号分别计量。0
+              表示不限，每天北京时间零点重置。搜索、预览和重复申请同一资源不扣额度。系统管理员免限。
+            </p>
+            <div class="limit-grid">
+              <label
+                >每日申请次数<input
+                  v-model.number="config.download_limits.daily"
+                  type="number"
+                  required
+                  min="0"
+                  max="100000"
+              /></label>
+              <label
+                >每天下载容量（MiB）<input
+                  v-model.number="config.download_limits.mib"
+                  type="number"
+                  required
+                  min="0"
+                  max="1000000000"
+              /></label>
+              <label
+                >同时进行的任务数<input
+                  v-model.number="config.download_limits.active"
+                  type="number"
+                  required
+                  min="0"
+                  max="10000"
+              /></label>
+              <label
+                >申请间隔（秒）<input
+                  v-model.number="config.download_limits.seconds"
+                  type="number"
+                  required
+                  min="0"
+                  max="86400"
+              /></label>
+            </div>
+            <p>
+              启用容量限制后，大小未知的资源无法申请。等待提交、下载中和状态不确定的任务均计入并发。
+            </p>
             <p>
               账号密码与订阅凭据存入数据库，不回显到列表。请限制数据库访问并使用可信内网或HTTPS。
             </p>
@@ -685,7 +732,11 @@ onMounted(() => run(load));
               >
                 <button :disabled="busy" @click="run(() => sync(j.id))">
                   同步任务</button
-                ><button class="danger" :disabled="busy" @click="run(() => ignore(j.id))">
+                ><button
+                  class="danger"
+                  :disabled="busy"
+                  @click="run(() => ignore(j.id))"
+                >
                   停止本地跟踪
                 </button>
               </div>
@@ -722,6 +773,16 @@ onMounted(() => run(load));
   </div>
 </template>
 <style scoped>
+.limit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+.limit-grid label,
+.limit-grid input {
+  min-width: 0;
+  width: 100%;
+}
 .pt-panel {
   container-type: inline-size;
   min-width: 0;

@@ -294,6 +294,8 @@ CookieCloud 和 AI 联网分级均纳入 v0.14.0 验收，默认关闭。管理�
 
 建议实施依赖为：作品与卷册识别→追更与缺卷补全→合集替代策略；OCR→正文翻译；MySQL兼容独立验证。本节为版本范围安排，不代表已经具备功能或确定交付日期。
 
+v0.15.0 P0 开发实现采用以下策略。缺卷按同版本可读整数区间推断，订阅刷新自动发现，历史和实时搜索由读者触发，个人申请仍需确认。合集按同版本同类型覆盖与平均页数初筛，用户可自行启用或恢复原卷显示，不改文件及进度。管理员统一配置非系统管理员的单账号每日次数、容量、并发和间隔，各项默认不限。超限拒绝并审计。
+
 v1.0.0：全链路回归、部署与升级验证、原始文件完整性对照，达到发布条件后单独决定发布。
 
 v0.13.0启动配置采用 `DB_TYPE=postgresql`、`DB_POSTGRESQL_HOST`、`DB_POSTGRESQL_PORT`、`DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME`、`DB_POSTGRESQL_PASSWORD`；默认库名/用户名为comicshelf。旧连接URL仅在未设置新参数时兼容。缓存默认 `CACHE_BACKEND_TYPE=memory`，Redis模式通过 `CACHE_BACKEND_TYPE=redis` 和 `CACHE_BACKEND_URL` 指定，连接失败短超时回退并退避30秒；不缓存权限判断，不以Redis作为阅读必需依赖。Redis条目上限8MiB、TTL24小时，清理使用epoch失效保护并发渲染，不清空其他应用键。监控只对系统管理员开放，展示真实连接池、内存、缓存命中、Redis实例与所选逻辑库指标、扫描队列和媒体引擎，凭据不输出；支持手动及可暂停的30秒刷新。

@@ -52,7 +52,7 @@ func (a api) search(g *gin.RouterGroup) {
 				return
 			}
 		}
-		c.JSON(200, gin.H{"pt": available || feeds, "pt_enabled": enabled, "follow_feeds": feeds})
+		c.JSON(200, gin.H{"pt": available || feeds, "pt_enabled": enabled, "follow_feeds": feeds, "live_search": available})
 	})
 	g.GET("/search", func(c *gin.Context) {
 		raw := strings.TrimSpace(c.Query("q"))
