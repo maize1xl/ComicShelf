@@ -7,7 +7,45 @@ const options = [
   ["pt.download", "下载完成"],
   ["pt.import", "入库成功或异常"],
 ];
-const names = { wechat: "微信 · Server酱 Turbo", telegram: "Telegram Bot" };
+const names = {
+  wechat: "微信 · Server酱 Turbo",
+  telegram: "Telegram Bot",
+  wecom: "企业微信应用",
+  wecom_bot: "企业微信群机器人",
+  bark: "Bark",
+  webhook: "通用 Webhook",
+};
+const fields = {
+  wechat: [["key", "SendKey", "SCT 开头的密钥"]],
+  telegram: [
+    ["key", "Bot Token", "填写机器人令牌"],
+    ["chat", "Chat ID", "数字 ID 或 @频道名"],
+  ],
+  wecom: [
+    ["corp", "企业 ID", "CorpID"],
+    ["agent", "应用 ID", "数字 AgentId"],
+    ["key", "应用密钥", "应用 Secret"],
+    ["chat", "接收成员", "单个成员的 UserID"],
+  ],
+  wecom_bot: [["key", "群机器人 Webhook 或 Key", "粘贴完整地址或 key 参数"]],
+  bark: [
+    ["key", "设备密钥", "Bark Device Key"],
+    ["endpoint", "自建服务器（可选）", "留空使用 https://api.day.app"],
+  ],
+  webhook: [
+    ["endpoint", "Webhook 地址", "公网 HTTPS 地址"],
+    ["key", "Bearer 令牌（可选）", "无需填写 Bearer 前缀"],
+  ],
+} as const;
+const hints = {
+  wecom:
+    "填写自建应用信息，确认接收成员在应用可见范围内，并按需配置服务器可信 IP。不支持群发。",
+  wecom_bot:
+    "从企业微信群的消息推送设置复制机器人地址。测试和正式消息都会发到该群。",
+  bark: "从 Bark App 复制设备密钥。自建服务填写公网 HTTPS 基础地址，系统会追加 /push。",
+  webhook:
+    "向公网 HTTPS 地址发送 JSON，包含 source、event、title 和 message。收到 2xx 视为成功。",
+};
 type Channel = keyof typeof names;
 type Config = {
   channel: Channel;
@@ -21,8 +59,10 @@ const path = "notices/channels",
   saved = ref<Config[]>([]),
   enabled = ref(false),
   events = ref<string[]>([]),
-  key = ref(""),
-  chat = ref(""),
+  credentials = ref<Record<string, string>>({}),
+  editing = computed(() =>
+    Object.values(credentials.value).some((v) => v.trim()),
+  ),
   busy = ref(false),
   loaded = ref(false),
   message = ref(""),
@@ -32,7 +72,8 @@ const row = computed(() =>
 );
 function select(id: Channel) {
   channel.value = id;
-  key.value = chat.value = message.value = error.value = "";
+  credentials.value = {};
+  message.value = error.value = "";
   const row = saved.value.find((x) => x.channel === id);
   enabled.value = !!row?.enabled;
   events.value = row ? [...row.events] : options.map((o) => o[0]);
@@ -57,8 +98,9 @@ async function run(action: "load" | "save" | "test" | "delete") {
       await request(url, "PUT", {
         enabled: enabled.value,
         events: events.value,
-        key: key.value.trim(),
-        chat: chat.value.trim(),
+        ...Object.fromEntries(
+          Object.entries(credentials.value).map(([k, v]) => [k, v.trim()]),
+        ),
       });
     if (action === "test") await request(url + "/test", "POST", {});
     if (action === "delete") await request(url, "DELETE");
@@ -77,12 +119,19 @@ async function run(action: "load" | "save" | "test" | "delete") {
 }
 function toggle(e: Event) {
   if ((e.target as HTMLDetailsElement).open) void run("load");
-  else key.value = chat.value = "";
+  else credentials.value = {};
 }
 </script>
 <template>
   <details class="channels" @toggle="toggle">
-    <summary><BellRing :size="17" /> 消息推送设置 · 微信 / Telegram</summary>
+    <summary>
+      <BellRing :size="17" /> 消息推送设置 ·
+      {{
+        loaded
+          ? `${saved.filter((x) => x.enabled).length} / ${Object.keys(names).length} 已开启`
+          : "微信、Telegram 等 6 个渠道"
+      }}
+    </summary>
     <p>
       只发送事件摘要，不含漫画名、路径或站点信息。PT
       关闭时暂停事件推送。测试会向已保存的接收方发送一条消息。
@@ -107,28 +156,25 @@ function toggle(e: Event) {
         >
         绑定微信并获取 SCT 开头的 SendKey。推送受第三方服务额度限制。
       </p>
-      <p v-else>
+      <p v-else-if="channel === 'telegram'">
         通过 @BotFather 创建机器人，先向机器人发送
         /start。群聊请先添加机器人并授予发言权限。服务器需能连接 Telegram。
       </p>
+      <p v-else>{{ hints[channel] }}</p>
+      <p v-if="row">
+        凭据已保存。全部留空可沿用原配置，修改时请重新填写全部必填项。
+      </p>
       <div class="fields">
-        <label
-          >{{ channel === "wechat" ? "SendKey" : "Bot Token"
+        <label v-for="[field, label, hint] in fields[channel]" :key="field"
+          >{{ label
           }}<input
-            v-model="key"
-            type="password"
+            v-model="credentials[field]"
+            :type="
+              field === 'key' || field === 'endpoint' ? 'password' : 'text'
+            "
             autocomplete="new-password"
             :disabled="busy"
-            :placeholder="row ? '已保存，留空保持原配置' : '填写渠道密钥'"
-        /></label>
-        <label v-if="channel === 'telegram'"
-          >Chat ID<input
-            v-model="chat"
-            :disabled="busy"
-            autocomplete="off"
-            :placeholder="
-              row ? '更换时请同时填写 Bot Token' : '数字 ID 或 @频道名'
-            "
+            :placeholder="hint"
         /></label>
       </div>
       <div class="action-row">
@@ -158,10 +204,7 @@ function toggle(e: Event) {
           @click="run('save')"
         >
           保存设置</button
-        ><button
-          :disabled="busy || !row || !!key || !!chat"
-          @click="run('test')"
-        >
+        ><button :disabled="busy || !row || editing" @click="run('test')">
           发送测试</button
         ><button :disabled="busy" @click="run('load')">刷新状态</button
         ><button

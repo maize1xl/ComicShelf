@@ -21,21 +21,41 @@ var telegramKey = regexp.MustCompile(`^[0-9]{4,20}:[A-Za-z0-9_-]{20,100}$`)
 var telegramChat = regexp.MustCompile(`^(-?[1-9][0-9]{0,18}|@[a-zA-Z][a-zA-Z0-9_]{4,31})$`)
 
 type pushSecret struct {
-	Key  string `json:"key"`
-	Chat string `json:"chat"`
+	Key      string `json:"key"`
+	Chat     string `json:"chat"`
+	Corp     string `json:"corp"`
+	Agent    string `json:"agent"`
+	Endpoint string `json:"endpoint"`
 }
 
 func (s pushSecret) valid(channel string) bool {
-	return channel == "wechat" && wechatKey.MatchString(s.Key) && s.Chat == "" || channel == "telegram" && telegramKey.MatchString(s.Key) && telegramChat.MatchString(s.Chat)
+	switch channel {
+	case "wechat":
+		return wechatKey.MatchString(s.Key) && s.Chat == ""
+	case "telegram":
+		return telegramKey.MatchString(s.Key) && telegramChat.MatchString(s.Chat)
+	case "wecom":
+		return appIDPattern.MatchString(s.Corp) && agentPattern.MatchString(s.Agent) && memberPattern.MatchString(s.Chat) && devicePattern.MatchString(s.Key)
+	case "wecom_bot":
+		return robotKey(s.Key) != ""
+	case "bark":
+		return devicePattern.MatchString(s.Key) && (s.Endpoint == "" || validPushURL(s.Endpoint, true))
+	case "webhook":
+		return validPushURL(s.Endpoint, false) && (s.Key == "" || len(s.Key) <= 1024 && bearerPattern.MatchString(s.Key))
+	}
+	return false
 }
 func pushBinding(user, channel string) string { return "notice:" + user + ":" + channel }
 
-// Never forward provider errors: both APIs embed credentials in the request URL.
+// Never forward provider errors, which may include credentials or URLs.
 func deliverPush(ctx context.Context, client *http.Client, user, channel, ciphertext, text string) (string, bool) {
 	raw, err := openIntegrationSecret(pushBinding(user, channel), ciphertext)
 	var s pushSecret
 	if err != nil || json.Unmarshal([]byte(raw), &s) != nil || !s.valid(channel) {
 		return "凭据不可用，请重新配置", false
+	}
+	if channel != "wechat" && channel != "telegram" {
+		return deliverJSON(ctx, client, channel, s, text)
 	}
 	endpoint := "https://sctapi.ftqq.com/" + s.Key + ".send"
 	form := url.Values{"title": {"ComicShelf · " + text}, "desp": {"请打开 ComicShelf 查看详情。"}}
@@ -94,7 +114,9 @@ func (a api) pushSettings(c *gin.Context) {
 		}
 		return
 	}
-	if ch != "wechat" && ch != "telegram" {
+	switch ch {
+	case "wechat", "telegram", "wecom", "wecom_bot", "bark", "webhook":
+	default:
 		fail(c, 400, "未知通知渠道")
 		return
 	}
@@ -145,9 +167,9 @@ func (a api) pushSettings(c *gin.Context) {
 			}
 		}
 		var secret string
-		if in.Key != "" || in.Chat != "" {
+		if in.pushSecret != (pushSecret{}) {
 			if !in.valid(ch) {
-				fail(c, 400, "请检查渠道密钥和接收方格式")
+				fail(c, 400, "请检查渠道地址、密钥和接收方，修改凭据时需完整填写")
 				return
 			}
 			raw, _ := json.Marshal(in.pushSecret)

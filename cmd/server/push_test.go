@@ -83,7 +83,7 @@ func testPersonalPush(t *testing.T, p *pgxpool.Pool, check func(string, string, 
 	drain := func() {
 		t.Helper()
 		for range 8 {
-			ok, err := a.pushNext(ctx, client)
+			ok, err := a.pushNext(ctx, pushClient)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,4 +126,6 @@ func testPersonalPush(t *testing.T, p *pgxpool.Pool, check func(string, string, 
 	if calls != 4 {
 		t.Fatal("PT disabled")
 	}
+	exec(`UPDATE pt_settings SET enabled=true`)
+	testJSONChannels(t, check, exec, drain)
 }

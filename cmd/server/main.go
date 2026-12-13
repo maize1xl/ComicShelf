@@ -21,7 +21,7 @@ import (
 )
 
 const appVersion = "0.15.0-dev"
-const schemaVersion = 18
+const schemaVersion = 19
 const migrationLock int64 = 318704011
 
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
