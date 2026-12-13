@@ -106,7 +106,7 @@ docker compose -f compose.external.yaml up -d --build
 
 应用启动时自动执行数据库迁移，不需要手动执行 SQL。分项配置默认沿用 pgx 的 `prefer` TLS 模式；需要强制 TLS/证书验证时，可在应用进程环境（Docker 中为 `environment`）设置标准 `PGSSLMODE=verify-full` 并挂载证书，或继续使用带 TLS 选项的旧连接 URL（此时不同时设置新 DB 参数）。生产环境应按实际证书配置选择验证方式。
 
-本版数据库仍为 PostgreSQL。MySQL 支持安排在独立兼容版本，当前设置 `DB_TYPE=mysql` 会明确拒绝启动；不会自动迁移或改写现有 PostgreSQL 数据。
+v0.15.0 仅支持 PostgreSQL。MySQL 支持暂缓，后续版本待定。设置 `DB_TYPE=mysql` 会导致启动失败，不会触发 PostgreSQL 数据迁移。
 
 ### 方式三：拉取 Docker Hub 镜像，连接外部 PostgreSQL
 
