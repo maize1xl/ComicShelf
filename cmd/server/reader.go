@@ -60,7 +60,7 @@ func (a api) readBook(c *gin.Context) {
 		failed(c, e)
 		return
 	}
-	rows, e = a.pool.Query(ctx, `SELECT id::text,relative_path AS path,format,CASE WHEN format='EPUB' THEN jsonb_array_length(entries) ELSE page_count END AS total,media_version,missing,issue FROM sources WHERE book_id=$1::uuid ORDER BY relative_path,id`, id)
+	rows, e = a.pool.Query(ctx, `SELECT id::text,relative_path AS path,format,CASE WHEN format='EPUB' THEN jsonb_array_length(entries) ELSE page_count END AS total,media_version,missing,issue FROM shelf_sources WHERE book_id=$1::uuid ORDER BY relative_path,id`, id)
 	if failed(c, e) {
 		return
 	}
@@ -138,6 +138,7 @@ func (a api) readBook(c *gin.Context) {
 	}
 	book["sources"] = sources
 	book["source"] = selected
+	a.addPageTicket(c, book, selected)
 	book["progress"] = p
 	c.JSON(200, book)
 }

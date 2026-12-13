@@ -50,10 +50,14 @@ const admin = useAdmin(),
   error = ref(""),
   notice = ref(""),
   busy = ref(false);
+import SeriesFollow from "./SeriesFollow.vue";
+const followEnabled = ref(false),
+  followRefresh = ref(0);
 const tabs = [
   ["reading", "继续阅读"],
   ["completed", "已读卷册"],
   ["favorites", "我的收藏"],
+  ["follows", "我的追更"],
   ["list", "个人书单"],
   ["bookmarks", "我的书签"],
   ["history", "阅读历史"],
@@ -175,7 +179,11 @@ async function loadOverview() {
   listName.value = activeList.value?.name || "";
 }
 async function loadItems() {
-  if (tab.value === "preferences" || (tab.value === "list" && !listID.value)) {
+  if (
+    tab.value === "follows" ||
+    tab.value === "preferences" ||
+    (tab.value === "list" && !listID.value)
+  ) {
     items.value = [];
     total.value = 0;
     return;
@@ -194,6 +202,13 @@ async function loadItems() {
   total.value = r.total;
 }
 async function refresh() {
+  followEnabled.value = await request<{ pt_enabled: boolean }>(
+    "search/capabilities",
+  )
+    .then((v) => v.pt_enabled)
+    .catch(() => false);
+  if (!followEnabled.value && tab.value === "follows") tab.value = "reading";
+  followRefresh.value++;
   await loadOverview();
   await loadItems();
   if (!items.value.length && page.value > 1) {
@@ -301,13 +316,16 @@ onMounted(() => run(refresh));
         class="personal-stats"
       >
         <article v-for="[key, label] in stats" :key="key">
-          <strong>{{ overview?.stats[key] ?? 0 }}</strong
-          ><span>{{ label }}</span>
+          <strong>{{ overview?.stats[key] ?? 0 }}</strong><span>{{
+            label
+          }}</span>
         </article>
       </div>
       <nav class="personal-tabs" aria-label="个人中心分类">
         <button
-          v-for="[id, label] in tabs"
+          v-for="[id, label] in tabs.filter(
+            ([key]) => key !== 'follows' || followEnabled,
+          )"
           :key="id"
           :class="{ selected: tab === id }"
           :aria-current="tab === id ? 'page' : undefined"
@@ -347,8 +365,7 @@ onMounted(() => run(refresh));
             :title="`${d.day} · ${d.books}册`"
             @click="filterDay(d.day)"
           >
-            <span>{{ d.label }}</span
-            ><strong>{{ d.books || "—" }}</strong
+            <span>{{ d.label }}</span><strong>{{ d.books || "—" }}</strong
             ><small>{{ d.today ? "今天" : "册" }}</small>
           </button>
         </div>
@@ -368,8 +385,13 @@ onMounted(() => run(refresh));
       </p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <template v-if="overview">
+        <SeriesFollow
+          v-if="tab === 'follows'"
+          :key="followRefresh"
+          @open="openWork"
+        />
         <form
-          v-if="tab === 'preferences'"
+          v-else-if="tab === 'preferences'"
           class="personal-preferences"
           @submit.prevent="run(savePreferences)"
         >
@@ -599,10 +621,10 @@ onMounted(() => run(refresh));
                 </button>
               </div>
               <button class="personal-title" @click="openWork(i.series_id)">
-                {{ i.title }}</button
-              ><small v-if="i.original_title !== i.title">{{
-                i.original_title
-              }}</small>
+                {{ i.title }}</button><small
+                v-if="i.original_title !== i.title"
+                >{{ i.original_title }}</small
+              >
               <p v-if="i.book_id">
                 {{ i.kind }} {{ i.number }}
                 <span v-if="i.page"
@@ -642,8 +664,9 @@ onMounted(() => run(refresh));
                     class="primary"
                     @click="read(i)"
                   >
-                    {{ tab === "bookmarks" ? "跳转书签" : "继续阅读" }}</button
-                  ><button v-else @click="openWork(i.series_id)">
+                    {{
+                      tab === "bookmarks" ? "跳转书签" : "继续阅读"
+                    }}</button><button v-else @click="openWork(i.series_id)">
                     查看作品
                   </button>
                   <button
@@ -711,7 +734,11 @@ onMounted(() => run(refresh));
                   >书签备注<input v-model="i.note" maxlength="500"
                 /></label>
                 <div class="personal-actions">
-                  <button class="primary" :disabled="busy" @click="run(() => bookmark(i))">
+                  <button
+                    class="primary"
+                    :disabled="busy"
+                    @click="run(() => bookmark(i))"
+                  >
                     保存备注</button
                   ><button
                     :disabled="busy"

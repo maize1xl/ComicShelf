@@ -25,7 +25,7 @@ type Metadata struct {
 
 var (
 	bracket   = regexp.MustCompile(`\[([^\[\]]+)\]`)
-	numbering = regexp.MustCompile(`(?i)(vol(?:ume)?|chap(?:ter)?|ch)[. _-]*(\d+(?:\.\d+)?)(?:\s*[-~～至]\s*(?:vol|chap|ch)?[. _]*(\d+(?:\.\d+)?))?\s*$`)
+	numbering = regexp.MustCompile(`(?i)(vol(?:ume)?|chap(?:ter)?|ch)[. _-]*(\d+(?:\.\d+)?)(?:\s*[-–—~～至〜]\s*(?:vol(?:ume)?|chap(?:ter)?|ch)?[. _]*(\d+(?:\.\d+)?))?\s*$`)
 	east      = regexp.MustCompile(`第?([0-9]+(?:\.[0-9]+)?|[零〇一二三四五六七八九十百两]+)([卷巻册冊话話])$`)
 	suffix    = regexp.MustCompile(`(?i)(?:\s+|_+|^)([上中下]?[册冊巻卷]?\s*)?\(?(\d{1,4})\)?(?:end)?$`)
 	special   = regexp.MustCompile(`(?:^|\s+)(上|中|下|番外\d*|外传|外傳|特典)[册冊巻卷]?$`)
@@ -34,7 +34,8 @@ var (
 	endMark   = regexp.MustCompile(`(?i)\s*[(（](?:全|完)[)）].*$`)
 )
 
-func numeral(s string) string {
+// Numeral normalizes the Arabic or Chinese number in a volume label.
+func Numeral(s string) string {
 	if n, e := strconv.ParseFloat(s, 64); e == nil {
 		return strconv.FormatFloat(n, 'f', -1, 64)
 	}
@@ -90,6 +91,8 @@ func Guess(p, format string) Metadata {
 	for _, t := range tags {
 		x := strings.TrimSpace(t[1])
 		switch {
+		case sequenceTag(x):
+			m.Declared = x
 		case declared.MatchString(x):
 			m.Declared = x
 			if strings.HasSuffix(x, "完") {
@@ -111,11 +114,21 @@ func Guess(p, format string) Metadata {
 		}
 	}
 	stem := endMark.ReplaceAllString(bracket.ReplaceAllString(base, ""), "")
-	stem = strings.TrimSpace(stem)
+	stem = SequenceStem(stem)
+	for _, tag := range filetags {
+		v := SequenceStem(tag[1])
+		if sequenceTag(v) && !east.MatchString(stem) && !numbering.MatchString(stem) {
+			stem = strings.TrimSpace(stem + " " + v)
+			break
+		}
+	}
 	if stem == "" && len(filetags) > 0 && declared.MatchString(filetags[len(filetags)-1][1]) {
 		stem = filetags[len(filetags)-1][1]
 	}
+	prefix, unit, sequence, collection := Collection(stem)
 	switch {
+	case collection:
+		stem, m.Kind, m.Number = prefix, unit, sequence
 	case numbering.MatchString(stem):
 		a := numbering.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])
@@ -123,9 +136,9 @@ func Guess(p, format string) Metadata {
 		if strings.HasPrefix(strings.ToLower(a[1]), "ch") {
 			m.Kind = "话"
 		}
-		m.Number = numeral(a[2])
+		m.Number = Numeral(a[2])
 		if a[3] != "" {
-			m.Number += "–" + numeral(a[3])
+			m.Number += "–" + Numeral(a[3])
 		}
 	case east.MatchString(stem):
 		a := east.FindStringSubmatch(stem)
@@ -137,7 +150,7 @@ func Guess(p, format string) Metadata {
 		if strings.ContainsAny(a[2], "话話") {
 			m.Kind = "话"
 		}
-		m.Number = numeral(a[1])
+		m.Number = Numeral(a[1])
 	case special.MatchString(stem):
 		a := special.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])
@@ -147,7 +160,7 @@ func Guess(p, format string) Metadata {
 		a := suffix.FindStringSubmatch(stem)
 		stem = strings.TrimSuffix(stem, a[0])
 		m.Kind = "卷"
-		m.Number = numeral(a[2])
+		m.Number = Numeral(a[2])
 	}
 	stem = cleanTitle(stem)
 	m.Title = stem

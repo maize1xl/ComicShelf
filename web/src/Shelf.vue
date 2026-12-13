@@ -18,6 +18,7 @@ import { request, useAdmin, ApiError } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Reader from "./Reader.vue";
 import SeriesPersonal from "./SeriesPersonal.vue";
+import SeriesFollow from "./SeriesFollow.vue";
 import SeriesMetadata from "./SeriesMetadata.vue";
 const readerBookmark = ref("");
 const readerID = ref(""),
@@ -51,6 +52,7 @@ type Work = {
   sources: number;
   pages: number;
   created_at: string;
+  activity?: string;
   updated_at: string;
 };
 type Volume = {
@@ -70,7 +72,26 @@ type Volume = {
   missing: boolean;
   issue: string;
 };
-type Detail = Work & { volumes: Volume[]; gaps: string[] };
+type Detail = Work & {
+  volumes: Volume[];
+  gaps: string[];
+  collection_links: Record<string, string>;
+  prefer_collections: boolean;
+};
+async function toggleCollections(d: Detail) {
+  saving.value = true;
+  try {
+    await request(
+      "personal/collections/" + d.id,
+      d.prefer_collections ? "DELETE" : "PUT",
+    );
+    d.prefer_collections = !d.prefer_collections;
+  } catch (e) {
+    handle(e);
+  } finally {
+    saving.value = false;
+  }
+}
 const admin = useAdmin(),
   roots = ref<{ id: string; name: string }[]>([]),
   items = ref<Work[]>([]),
@@ -117,7 +138,11 @@ const pages = computed(() => Math.max(1, Math.ceil(total.value / size)));
 const volumes = computed(
   () =>
     detail.value?.volumes.filter(
-      (v, i, a) => a.findIndex((x) => x.id === v.id) === i,
+      (v, i, a) =>
+        a.findIndex((x) => x.id === v.id) === i &&
+        (edit.value ||
+          !detail.value?.prefer_collections ||
+          !detail.value.collection_links[v.id]),
     ) || [],
 );
 const filtersOpen = ref(false);
@@ -382,7 +407,7 @@ onUnmounted(() => {
           <div class="detail-cover">
             <img
               v-if="detail.custom_cover"
-              :src="`/api/v1/shelf/${detail.id}/cover?v=${detail.revision}`"
+              :src="`/api/v1/shelf/${detail.id}/cover?cs_static=cover&v=${detail.revision}`"
               :alt="detail.title"
             /><SourceCover
               v-else-if="detail.cover"
@@ -433,6 +458,11 @@ onUnmounted(() => {
             >
             <p>选择下方卷册即可开始阅读，已有进度会自动恢复。</p>
             <SeriesPersonal :key="detail.id" :series-id="detail.id" />
+            <SeriesFollow
+              :key="'follow-' + detail.id"
+              :series-id="detail.id"
+              :volumes="detail.volumes"
+            />
             <SeriesMetadata
               :key="'metadata-' + detail.id"
               :series-id="detail.id"
@@ -522,6 +552,25 @@ onUnmounted(() => {
         <div class="volume-heading">
           <h2>卷册与版本</h2>
           <small>同卷多来源保留，可展开查看</small>
+        </div>
+        <div
+          v-if="
+            !edit &&
+            (detail.prefer_collections ||
+              Object.keys(detail.collection_links || {}).length)
+          "
+          class="action-row"
+        >
+          <button :disabled="saving" @click="toggleCollections(detail)">
+            {{ detail.prefer_collections ? "恢复单卷显示" : "优先显示合集" }}
+          </button>
+          <small
+            >同版本可折叠
+            {{
+              Object.keys(detail.collection_links).length
+            }}
+            本单册。按编号和平均页数推断，未逐页核对。原文件和阅读记录保留。</small
+          >
         </div>
         <p v-for="gap in detail.gaps" :key="gap" class="shelf-alert">
           {{ gap.replace(/[a-f0-9-]{36}\s*/i, "") }}（按已有卷号推断）
@@ -760,7 +809,7 @@ onUnmounted(() => {
               <img
                 v-if="w.custom_cover"
                 loading="lazy"
-                :src="`/api/v1/shelf/${w.id}/cover?v=${w.revision}`"
+                :src="`/api/v1/shelf/${w.id}/cover?cs_static=cover&v=${w.revision}`"
                 :alt="w.title"
               /><SourceCover
                 v-else-if="w.cover"
@@ -774,6 +823,7 @@ onUnmounted(() => {
               <div v-else class="empty-cover">
                 <BookOpen :size="32" /><span>暂无封面</span>
               </div>
+              <span v-if="w.activity" class="absolute left-2 top-2 z-10 rounded-md px-2 py-1 text-xs font-semibold text-white" :class="w.activity === '新增' ? 'bg-emerald-700' : 'bg-violet-700'">{{ w.activity }}</span>
               <span class="book-count">{{ w.books }} 册</span>
             </div>
             <div class="card-copy">

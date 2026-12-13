@@ -64,8 +64,8 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	r.Use(securityHeaders)
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
-	r.StaticFS("/assets", http.FS(assets))
-	r.GET("/", func(c *gin.Context) { c.Header("Cache-Control", "no-cache"); c.FileFromFS("/", http.FS(dist)) })
+	r.Group("/assets", assetHeaders(assets)).StaticFS("", http.FS(assets))
+	r.GET("/", a.indexHandler(dist))
 	r.GET("/live", func(c *gin.Context) { c.JSON(200, gin.H{"status": "alive"}) })
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
@@ -76,6 +76,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	})
 	v := r.Group("/api/v1", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
+		mediaHeaders(c)
 		limit := int64(8192)
 		if c.Request.Method == "PUT" && (strings.HasPrefix(c.FullPath(), "/api/v1/shelf/") || c.FullPath() == "/api/v1/account/avatar") {
 			limit = 3 << 20
@@ -120,6 +121,11 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.cookieConfig(admin)
 	a.search(admin)
 	a.notices(admin)
+	a.pushRoutes(admin)
+	admin.GET("/sources/:id/text", a.bookText)
+	admin.POST("/sources/:id/text", a.bookText)
+	admin.DELETE("/sources/:id/text", a.bookText)
+	a.followRoutes(admin)
 	a.cacheManagement(admin)
 	a.operations(admin)
 	a.opds(admin)
@@ -151,6 +157,10 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 		}
 	})
 	admin.PUT("/settings", a.save)
+	admin.GET("/settings/ocr", a.ocrSettings)
+	admin.PUT("/settings/ocr", a.ocrSettings)
+	admin.GET("/settings/cdn", a.cdnSettings)
+	admin.PUT("/settings/cdn", a.cdnSettings)
 	admin.GET("/history", func(c *gin.Context) {
 		h, err := a.q.History(c.Request.Context())
 		if !failed(c, err) {

@@ -106,6 +106,22 @@ func TestFoundation(t *testing.T) {
 	}
 	check("GET", "/health", "", 200)
 	const api = "/api/v1/"
+	if h := check("GET", api+"status?cs_static=asset", "", 200).Header(); h.Get("X-ComicShelf-Resource") != "" || h.Get("Cache-Control") != "no-store" {
+		t.Fatal("query must not enable CDN caching")
+	}
+	if h := check("GET", api+"account/avatar?cs_static=asset", "", 401).Header(); h.Get("X-ComicShelf-Resource") != "avatar" || h.Get("CDN-Cache-Control") != "no-store" {
+		t.Fatal("private asset headers")
+	}
+	if h := check("GET", "/assets/unknown-12345678.js", "", 404).Header(); h.Get("Cache-Control") != "no-store" {
+		t.Fatal("asset error was cacheable")
+	}
+	_, tail, _ := strings.Cut(check("GET", "/", "", 200).Body.String(), `src="/assets/`)
+	asset, _, _ := strings.Cut(tail, `"`)
+	for _, method := range []string{"GET", "HEAD"} {
+		if h := check(method, "/assets/"+asset, "", 200).Header(); h.Get("X-ComicShelf-Resource") != "asset" || !strings.Contains(h.Get("Cache-Control"), "immutable") {
+			t.Fatal("public asset headers", h)
+		}
+	}
 	check("POST", api+"personal/records/delete", `{"kind":"reading","items":[]}`, 401)
 	check("GET", api+"appearance/background", "", 401)
 	check("GET", api+"appearance/background/image", "", 401)
@@ -159,6 +175,13 @@ func TestFoundation(t *testing.T) {
 	if err = p.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 || winner < 0 {
 		t.Fatal("administrator race")
 	}
+	check("PUT", api+"settings/cdn", `{"enabled":true,"origin":"https://bad.example/path"}`, 400)
+	check("PUT", api+"settings/cdn", `{"enabled":true,"origin":"https://static.example.com"}`, 200)
+	index := check("GET", "/", "", 200).Body.String()
+	if !strings.Contains(index, `integrity="sha384-`) || !strings.Contains(index, `https://static.example.com/assets/`) || strings.Contains(check("GET", "/?cdn=off", "", 200).Body.String(), "static.example.com") {
+		t.Fatal("CDN integrity or bypass failed")
+	}
+	check("PUT", api+"settings/cdn", `{"enabled":false,"revision":1}`, 200)
 	testBackground(t, check)
 	testLibraries(t, check)
 	testShelf(t, p, check)
@@ -168,8 +191,10 @@ func TestFoundation(t *testing.T) {
 	testOIDC(t, p)
 	stopWorker()
 	<-workerDone
+	t.Run("book_text", func(t *testing.T) { testBookText(t, p, check) })
 	testTasks(t, p, check)
 	testOpenAccess(t, p, check)
+	t.Run("personal_push", func(t *testing.T) { testPersonalPush(t, p, check) })
 	testPT(t, p, check)
 	testMetadataSearch(t, p, check)
 	t.Run("ai_and_cloud", func(t *testing.T) { testServices(t, p, check) })

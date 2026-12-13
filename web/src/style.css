@@ -195,7 +195,7 @@ fieldset {
 legend {
   margin-bottom: 12px;
 }
-fieldset button,
+fieldset button:not(.switch),
 nav button {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -216,7 +216,7 @@ nav svg {
   width: 18px;
 }
 nav button:hover,
-fieldset button:hover {
+fieldset button:not(.switch):hover {
   background: var(--bg);
 }
 .selected {
@@ -234,25 +234,28 @@ nav .selected:after {
   transform: rotate(20deg);
 }
 .switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
   width: 44px;
   height: 26px;
+  padding: 3px;
+  border: 0;
   background: var(--muted);
   border-radius: 16px;
   flex-shrink: 0;
 }
-.thumb {
-  display: block;
+.switch .thumb {
+  flex: none;
   background: white;
   width: 20px;
   height: 20px;
-  transform: translateX(3px);
   border-radius: 50%;
 }
 .switch[data-state="checked"] {
   background: #7151ce;
-}
-.switch[data-state="checked"] .thumb {
-  transform: translateX(21px);
+  justify-content: flex-end;
 }
 [role="alert"]:not(:empty) {
   color: light-dark(#ae3325, #ffaca2);

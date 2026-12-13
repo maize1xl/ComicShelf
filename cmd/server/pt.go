@@ -31,18 +31,19 @@ func pageNumber(c *gin.Context, key string) int {
 const ptLockID = 318704090
 
 type ptConfig struct {
-	Enabled     bool   `json:"enabled"`
-	URL         string `json:"downloader_url"`
-	Username    string `json:"username"`
-	Password    string `json:"-"`
-	HasPassword bool   `json:"has_password"`
-	SavePath    string `json:"save_path"`
-	Revision    int64  `json:"revision"`
+	Limits      downloadLimits `json:"download_limits"`
+	Enabled     bool           `json:"enabled"`
+	URL         string         `json:"downloader_url"`
+	Username    string         `json:"username"`
+	Password    string         `json:"-"`
+	HasPassword bool           `json:"has_password"`
+	SavePath    string         `json:"save_path"`
+	Revision    int64          `json:"revision"`
 }
 
 func ptLoad(ctx context.Context, c *pgxpool.Conn) (ptConfig, error) {
 	var s ptConfig
-	e := c.QueryRow(ctx, `SELECT enabled,downloader_url,username,password,save_path,revision FROM pt_settings`).Scan(&s.Enabled, &s.URL, &s.Username, &s.Password, &s.SavePath, &s.Revision)
+	e := c.QueryRow(ctx, `SELECT enabled,downloader_url,username,password,save_path,revision,download_limits FROM pt_settings`).Scan(&s.Enabled, &s.URL, &s.Username, &s.Password, &s.SavePath, &s.Revision, &s.Limits)
 	s.HasPassword = s.Password != ""
 	return s, e
 }
@@ -266,12 +267,13 @@ func (a api) pt(g *gin.RouterGroup) {
 }
 func (a api) ptSaveSettings(c *gin.Context) {
 	var in struct {
-		Enabled  bool    `json:"enabled"`
-		URL      string  `json:"downloader_url"`
-		Username string  `json:"username"`
-		Password *string `json:"password"`
-		SavePath string  `json:"save_path"`
-		Revision int64   `json:"revision"`
+		Limits   *downloadLimits `json:"download_limits"`
+		Enabled  bool            `json:"enabled"`
+		URL      string          `json:"downloader_url"`
+		Username string          `json:"username"`
+		Password *string         `json:"password"`
+		SavePath string          `json:"save_path"`
+		Revision int64           `json:"revision"`
 	}
 	if c.ShouldBindJSON(&in) != nil || in.Revision < 1 || len(in.Username) > 200 || len(in.SavePath) > 2048 || in.Password != nil && len(*in.Password) > 2048 {
 		fail(c, 400, "配置格式无效")
@@ -290,7 +292,14 @@ func (a api) ptSaveSettings(c *gin.Context) {
 		if in.Password != nil {
 			password = *in.Password
 		}
-		tag, e := conn.Exec(ctx, `UPDATE pt_settings SET enabled=$1,downloader_url=$2,username=$3,password=$4,save_path=$5,revision=revision+1 WHERE revision=$6`, in.Enabled, in.URL, strings.TrimSpace(in.Username), password, strings.TrimSpace(in.SavePath), in.Revision)
+		if in.Limits != nil {
+			if !in.Limits.valid() {
+				fail(c, 400, "下载限制超出允许范围")
+				return
+			}
+			s.Limits = *in.Limits
+		}
+		tag, e := conn.Exec(ctx, `UPDATE pt_settings SET enabled=$1,downloader_url=$2,username=$3,password=$4,save_path=$5,revision=revision+1,download_limits=$7 WHERE revision=$6`, in.Enabled, in.URL, strings.TrimSpace(in.Username), password, strings.TrimSpace(in.SavePath), in.Revision, s.Limits)
 		if failed(c, e) {
 			return
 		}
@@ -421,12 +430,26 @@ func ptRefresh(ctx context.Context, conn *pgxpool.Conn, id string) (int, error) 
 		return 0, e
 	}
 	defer tx.Rollback(ctx)
+	var follows followIndex
 	for _, v := range entries {
-		_, e = tx.Exec(ctx, `INSERT INTO pt_items(feed_id,external_key,title,download_url,size_bytes,published) VALUES($1::uuid,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,external_key) DO UPDATE SET title=EXCLUDED.title,download_url=EXCLUDED.download_url,size_bytes=EXCLUDED.size_bytes`, id, v.Key, v.Title, v.URL, v.Size, v.Published)
+		var item string
+		var fresh bool
+		e = tx.QueryRow(ctx, `INSERT INTO pt_items(feed_id,external_key,title,download_url,size_bytes,published) VALUES($1::uuid,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,external_key) DO UPDATE SET title=EXCLUDED.title,download_url=EXCLUDED.download_url,size_bytes=EXCLUDED.size_bytes RETURNING id::text,created_at=now()`, id, v.Key, v.Title, v.URL, v.Size, v.Published).Scan(&item, &fresh)
 		if e != nil {
 			return 0, e
 		}
 		match, language, _ := ptRuleDecision(rules, v)
+		if fresh && config.Enabled && match {
+			if follows == nil {
+				follows, e = loadFollowIndex(ctx, tx, id)
+				if e != nil {
+					return 0, e
+				}
+			}
+			if e = follows.record(ctx, tx, item, v.Title, language); e != nil {
+				return 0, e
+			}
+		}
 		if rules.Automatic && config.Enabled && config.URL != "" && config.SavePath != "" && match && language != "unknown" && (rules.PreferredLanguage == "" || rules.PreferredLanguage == language) {
 			_, e = tx.Exec(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,remote_path,downloader_url,download_url,save_path,requested_by) SELECT i.id,f.root_id,f.remote_path,$3,i.download_url,$4,f.rules_user FROM pt_items i JOIN pt_feeds f ON f.id=i.feed_id JOIN users u ON u.id=f.rules_user WHERE i.feed_id=$1::uuid AND i.external_key=$2 AND f.enabled AND u.enabled AND (u.is_admin OR u.role='admin') ON CONFLICT(item_id) DO NOTHING RETURNING id,requested_by), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,requested_by FROM download ON CONFLICT DO NOTHING) INSERT INTO security_events(actor,action,target) SELECT requested_by,'pt.auto.download',id::text FROM download`, id, v.Key, config.URL, config.SavePath)
 			if e != nil {
@@ -441,7 +464,12 @@ func (a api) ptDownload(c *gin.Context) {
 		fail(c, 400, "资源编号无效")
 		return
 	}
-	var in struct{ Confirm bool }
+	var in struct {
+		Confirm  bool
+		Follow   string `json:"follow"`
+		Gap      bool   `json:"gap"`
+		Expected string `json:"expected_title"`
+	}
 	if c.ShouldBindJSON(&in) != nil {
 		fail(c, 400, "请求格式无效")
 		return
@@ -452,6 +480,47 @@ func (a api) ptDownload(c *gin.Context) {
 		if e != nil {
 			fail(c, 404, "资源不存在")
 			return
+		}
+		if in.Gap {
+			if !validUUID(in.Follow) || title != in.Expected {
+				fail(c, 409, "请刷新补缺候选")
+				return
+			}
+			offers, ok := gapOffers(c, ctx, conn, in.Follow, c.Param("id"))
+			if !ok {
+				return
+			}
+			if len(offers) == 0 {
+				fail(c, 409, "缺卷已覆盖、已申请或候选已失效")
+				return
+			}
+		} else if in.Follow != "" {
+			if !validUUID(in.Follow) {
+				fail(c, 400, "追更编号无效")
+				return
+			}
+			var owned []releaseNumber
+			var language string
+			e = conn.QueryRow(ctx, `SELECT `+followOwned+`,`+followLanguage+followFrom+` AND f.user_id=$1 AND t.id=$2::uuid AND f.enabled AND EXISTS(SELECT 1`+activeMatch+` AND i.id=$3::uuid)`, c.MustGet("admin").(db.AdminRow).ID, in.Follow, c.Param("id")).Scan(&owned, &language)
+			if e != pgx.ErrNoRows && failed(c, e) {
+				return
+			}
+			_, number := parseRelease(title)
+			lang := ptLanguage(title)
+			if e == pgx.ErrNoRows || title != in.Expected || !number.needed(owned) || (language != "unknown" && lang != "unknown" && language != lang) {
+				fail(c, 409, "追更资源已变化，请刷新后重试")
+				return
+			}
+			if !number.newer(owned) {
+				offers, ok := gapOffers(c, ctx, conn, in.Follow, c.Param("id"))
+				if !ok {
+					return
+				}
+				if len(offers) == 0 {
+					fail(c, 409, "该缺卷已申请或不再符合补缺条件")
+					return
+				}
+			}
 		}
 		if !in.Confirm {
 			preview := gin.H{"preview": true, "title": title, "requires_confirmation": true}
@@ -466,8 +535,11 @@ func (a api) ptDownload(c *gin.Context) {
 			fail(c, 400, "请先配置下载器和下载保存目录")
 			return
 		}
+		if !s.Limits.allow(ctx, conn, c) {
+			return
+		}
 		var id string
-		e = conn.QueryRow(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id), requester AS (INSERT INTO pt_download_requests(download_id,user_id) SELECT id,$4 FROM download ON CONFLICT DO NOTHING) SELECT id::text FROM download`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
+		e = conn.QueryRow(ctx, `WITH download AS (INSERT INTO pt_downloads(item_id,root_id,downloader_url,requested_by,save_path,download_url,remote_path) SELECT id,NULLIF($2,'')::uuid,$3,$4,$5,download_url,$6 FROM pt_items WHERE id=$1::uuid ON CONFLICT(item_id) DO UPDATE SET item_id=EXCLUDED.item_id RETURNING id), requester AS (INSERT INTO pt_download_requests(download_id,user_id,charged_bytes) SELECT d.id,$4,greatest(i.size_bytes,0) FROM download d JOIN pt_items i ON i.id=$1::uuid ON CONFLICT DO NOTHING) SELECT id::text FROM download`, c.Param("id"), root, s.URL, c.MustGet("admin").(db.AdminRow).ID, s.SavePath, remotePath).Scan(&id)
 		if failed(c, e) {
 			return
 		}
@@ -538,7 +610,12 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 		note = "下载完成；未配置入库目录"
 	}
 	_, e = conn.Exec(ctx, `UPDATE pt_downloads SET state=$2,torrent_hash=$3,progress=$4,note=$5,download_speed=$6,upload_speed=$7,eta=$8,category=$9,tags=$10,updated_at=now() WHERE id=$1::uuid`, id, state, t.Hash, t.Progress, note, max(int64(0), t.DownloadSpeed), max(int64(0), t.UploadSpeed), max(int64(0), t.ETA), t.Category, t.Tags)
-	if e != nil || !done || root == "" {
+	if e != nil || !done {
+		return e
+	}
+	_, e = conn.Exec(ctx, `INSERT INTO user_notices(user_id,kind,title,message,target_id,event_key)
+    SELECT user_id,'pt.download','下载完成','下载器已完成任务，请在下载与通知中查看入库进度。',download_id,'pt.download:'||download_id::text||':'||user_id::text FROM pt_download_requests WHERE download_id=$1::uuid ON CONFLICT(event_key) DO NOTHING`, id)
+	if e != nil || root == "" {
 		return e
 	}
 	var rootPath string

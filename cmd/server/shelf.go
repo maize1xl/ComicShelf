@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"comicshelf/internal/db"
 	"comicshelf/internal/scanner"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -99,10 +100,11 @@ func (a api) initializeShelf(ctx context.Context) error {
 }
 
 const shelfSelect = `SELECT t.id::text,t.root_id::text,t.title,t.chinese_title,t.translation_note,coalesce(nullif(t.chinese_title,''),t.title) AS display_title,t.author,t.description,t.aliases,t.tags,t.status,t.revision,t.created_at,t.updated_at,
+ CASE WHEN t.content_updated_at>=now()-interval '7 days' THEN CASE WHEN t.created_at=t.content_updated_at THEN '新增' ELSE '更新' END ELSE '' END AS activity,
  (t.cover_data IS NOT NULL) AS custom_cover,
- coalesce(t.cover_source::text,(SELECT s.id::text FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing AND s.issue='' ORDER BY b.position,s.relative_path LIMIT 1),'') AS cover,
- (SELECT count(*) FROM shelf_books b JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS books,
- (SELECT count(*) FROM sources s JOIN shelf_books b ON s.book_id=b.id JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS sources,
+ coalesce((SELECT id::text FROM sources WHERE id=t.cover_source AND NOT missing AND issue=''),(SELECT s.id::text FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing AND s.issue='' ORDER BY b.position,s.relative_path LIMIT 1),'') AS cover,
+ (SELECT count(DISTINCT b.id) FROM shelf_sources s JOIN shelf_books b ON s.book_id=b.id JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS books,
+ (SELECT count(*) FROM shelf_sources s JOIN shelf_books b ON s.book_id=b.id JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS sources,
  (SELECT coalesce(sum(s.page_count),0) FROM sources s JOIN shelf_books b ON s.book_id=b.id JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id AND NOT s.missing) AS pages
  FROM shelf_series t `
 
@@ -110,6 +112,8 @@ func validUUID(s string) bool { var id pgtype.UUID; return id.Scan(s) == nil && 
 func (a api) shelf(g *gin.RouterGroup) {
 	g.GET("/shelf", a.listShelf)
 	g.GET("/shelf/:id", a.shelfDetail)
+	g.PUT("/personal/collections/:id", a.collectionPreference)
+	g.DELETE("/personal/collections/:id", a.collectionPreference)
 	g.PUT("/shelf/:id", a.updateSeries)
 	g.PUT("/shelf/:id/structure", a.structureSeries)
 	g.GET("/shelf/:id/cover", func(c *gin.Context) {
@@ -152,8 +156,8 @@ func (a api) listShelf(c *gin.Context) {
 	}
 	where := ` WHERE ($1='' OR t.root_id::text=$1) AND ($2='' OR strpos(lower(t.title||' '||t.chinese_title||' '||t.author||' '||array_to_string(t.aliases,' ')||' '||array_to_string(t.tags,' ')),lower($2))>0)
  AND ($3='' OR strpos(lower(t.author),lower($3))>0) AND ($4='' OR $4=ANY(t.tags)) AND ($5='' OR t.status=$5)
- AND ($6='' OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id AND s.format=$6))
- AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=t.id)`
+ AND ($6='' OR EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=t.id AND s.format=$6))
+ AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=t.id)`
 	where += " AND " + scopeSQL(c, "t.root_id")
 	args := []any{root, c.Query("q"), c.Query("author"), c.Query("tag"), c.Query("status"), c.Query("format")}
 	var count int
@@ -177,7 +181,7 @@ func (a api) shelfDetail(c *gin.Context) {
 		fail(c, 400, "无效的作品编号")
 		return
 	}
-	rows, e := a.pool.Query(c.Request.Context(), shelfSelect+` WHERE t.id=$1::uuid`, id)
+	rows, e := a.pool.Query(c.Request.Context(), shelfSelect+` WHERE t.id=$1::uuid AND EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=t.id)`, id)
 	if failed(c, e) {
 		return
 	}
@@ -189,7 +193,7 @@ func (a api) shelfDetail(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	rows, e = a.pool.Query(c.Request.Context(), `SELECT b.id::text,b.number,b.kind,b.position,e.id::text AS edition_id,e.name AS edition,e.publisher,e.language,s.id::text AS source_id,s.relative_path AS path,s.format,s.page_count AS pages,jsonb_array_length(s.entries) AS parts,s.missing,s.issue FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id WHERE e.series_id=$1::uuid ORDER BY b.position,e.name,e.publisher,e.language,b.number,s.relative_path`, id)
+	rows, e = a.pool.Query(c.Request.Context(), `SELECT b.id::text,b.number,b.kind,b.position,e.id::text AS edition_id,e.name AS edition,e.publisher,e.language,s.id::text AS source_id,s.relative_path AS path,s.format,s.page_count AS pages,jsonb_array_length(s.entries) AS parts,s.missing,s.issue,(NOT s.missing AND s.issue='' AND (s.page_count>0 OR s.format='EPUB' AND jsonb_array_length(s.entries)>0)) AS readable FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=$1::uuid ORDER BY b.position,e.name,e.publisher,e.language,b.number,s.relative_path`, id)
 	if failed(c, e) {
 		return
 	}
@@ -197,14 +201,13 @@ func (a api) shelfDetail(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
-	var candidates []*book
-	for _, v := range books {
-		candidates = append(candidates, &book{ID: v["source_id"].(string), Path: v["path"].(string), Metadata: scanner.Metadata{Title: item["title"].(string), Edition: v["edition_id"].(string), Kind: v["kind"].(string), Number: v["number"].(string)}})
+	gaps, links := shelfCoverage(books)
+	var prefer bool
+	if !c.GetBool("token") && failed(c, a.pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT FROM collection_preferences WHERE user_id=$1 AND series_id=$2::uuid)`, c.MustGet("admin").(db.AdminRow).ID, id).Scan(&prefer)) {
+		return
 	}
-	gaps := []string{}
-	if groups := groupBooks(candidates); len(groups) > 0 && groups[0].Gaps != nil {
-		gaps = groups[0].Gaps
-	}
+	item["prefer_collections"] = prefer
+	item["collection_links"] = links
 	item["volumes"] = books
 	item["gaps"] = gaps
 	c.JSON(200, item)
@@ -389,7 +392,7 @@ func (a api) structureSeries(c *gin.Context) {
 			}
 			ids[bid] = true
 		}
-		rows, e := tx.Query(ctx, `SELECT b.id::text FROM shelf_books b JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=$1::uuid`, id)
+		rows, e := tx.Query(ctx, `SELECT b.id::text FROM shelf_books b JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=$1::uuid AND EXISTS(SELECT FROM shelf_sources s WHERE s.book_id=b.id)`, id)
 		if failed(c, e) {
 			return
 		}

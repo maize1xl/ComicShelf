@@ -28,7 +28,7 @@ export function request(
 ): Promise<void>;
 export function request<T>(
   path: string,
-  method?: "GET" | "PUT" | "POST",
+  method?: "GET" | "PUT" | "POST" | "DELETE",
   data?: unknown,
 ): Promise<T>;
 export async function request(
@@ -57,6 +57,7 @@ export const useAdmin = defineStore("admin", {
     backgroundPreviewOpacity: null as number | null,
     oidcEnabled: false,
     autoLogin: false,
+    ptEnabled: false,
     saved: null as Settings | null,
   }),
   getters: {
@@ -82,6 +83,9 @@ export const useAdmin = defineStore("admin", {
         this.role = me.role;
         this.displayName = me.display_name;
         this.avatarVersion = me.avatar_version || "";
+        this.ptEnabled = await request<{ pt_enabled: boolean }>("search/capabilities")
+          .then((caps) => caps.pt_enabled === true)
+          .catch(() => false);
         this.saved = await request<Settings>(
           this.role === "admin" ? "settings" : "appearance",
         );

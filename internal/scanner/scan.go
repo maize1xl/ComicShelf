@@ -78,6 +78,21 @@ func imageFile(p string) bool {
 	}
 	return false
 }
+
+// WatchFile uses the same input types as the indexer.
+func WatchFile(name string) bool {
+	if imageFile(name) {
+		return true
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".zip", ".cbz", ".cbr", ".rar", ".pdf", ".epub", ".7z", ".cb7":
+		return true
+	}
+	return false
+}
+
+func IgnoreName(name string) bool { return ignore(name) }
+
 func ignore(name string) bool {
 	n := strings.ToLower(name)
 	return strings.HasPrefix(n, ".") || n == "__macosx" || n == "@eadir" || n == "#recycle" || n == "$recycle.bin" || n == "system volume information"
@@ -151,9 +166,7 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 			folders[parent] = append(folders[parent], path.Base(p))
 			return nil
 		}
-		switch strings.ToLower(path.Ext(p)) {
-		case ".zip", ".cbz", ".cbr", ".rar", ".pdf", ".epub", ".7z", ".cb7":
-		default:
+		if !WatchFile(p) {
 			return nil
 		}
 		old := prior[p]

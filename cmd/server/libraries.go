@@ -32,7 +32,7 @@ func (a api) libraries(g *gin.RouterGroup) {
  coalesce((SELECT state FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
  r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
- count(s.id) FILTER(WHERE s.missing) AS missing,
+ count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,
  coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages
  FROM libraries l JOIN library_roots r ON r.library_id=l.id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY l.id,r.id ORDER BY l.created_at,r.root_path`)
 		if failed(c, e) {
@@ -56,7 +56,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 			fail(c, 400, "资源库编号无效")
 			return
 		}
-		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,relative_path AS path,format,page_count AS pages,jsonb_array_length(entries) AS parts,issue,missing FROM sources WHERE root_id=$1 ORDER BY missing,issue<>'' DESC,relative_path`, id)
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,relative_path AS path,format,page_count AS pages,jsonb_array_length(entries) AS parts,issue,missing,missing_since FROM sources WHERE root_id=$1 AND cleaned_at IS NULL ORDER BY missing,issue<>'' DESC,relative_path`, id)
 		if failed(c, e) {
 			return
 		}
@@ -233,23 +233,40 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	if e != nil {
 		return e
 	}
+	if e = stageLibraryChanges(ctx, tx, id); e != nil {
+		return e
+	}
 	_, e = tx.Exec(ctx, `UPDATE library_roots SET scan_note='',scan_ms=greatest(0,extract(epoch from (clock_timestamp()-started_at))*1000)::bigint,reused=(SELECT count(*) FROM scan_stage WHERE reused) WHERE id=$1`, id)
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, `INSERT INTO sources(root_id,relative_path,format,page_count,entries,issue,stamp,digest,embedded) SELECT $1,p,f,n,entries,issue,stamp,digest,embedded FROM scan_stage ON CONFLICT(root_id,relative_path) DO UPDATE SET format=excluded.format,page_count=excluded.page_count,entries=excluded.entries,issue=excluded.issue,missing=false,stamp=excluded.stamp,digest=excluded.digest,embedded=excluded.embedded,media_version=sources.media_version+1 WHERE (sources.format,sources.page_count,sources.entries,sources.issue,sources.missing,sources.stamp,sources.digest,sources.embedded) IS DISTINCT FROM (excluded.format,excluded.page_count,excluded.entries,excluded.issue,false,excluded.stamp,excluded.digest,excluded.embedded)`, id)
+	_, e = tx.Exec(ctx, `INSERT INTO sources(root_id,relative_path,format,page_count,entries,issue,stamp,digest,embedded) SELECT $1,p,f,n,entries,issue,stamp,digest,embedded FROM scan_stage ON CONFLICT(root_id,relative_path) DO UPDATE SET format=excluded.format,page_count=excluded.page_count,entries=excluded.entries,issue=excluded.issue,missing=false,missing_since=NULL,cleaned_at=NULL,stamp=excluded.stamp,digest=excluded.digest,embedded=excluded.embedded,media_version=CASE WHEN sources.missing AND sources.digest<>'' AND sources.digest=excluded.digest AND sources.format=excluded.format THEN sources.media_version ELSE sources.media_version+1 END WHERE (sources.format,sources.page_count,sources.entries,sources.issue,sources.missing,sources.stamp,sources.digest,sources.embedded) IS DISTINCT FROM (excluded.format,excluded.page_count,excluded.entries,excluded.issue,false,excluded.stamp,excluded.digest,excluded.embedded)`, id)
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, `UPDATE sources SET missing=true WHERE root_id=$1 AND NOT missing AND NOT EXISTS(SELECT FROM scan_stage WHERE p=relative_path)`, id)
+	_, e = tx.Exec(ctx, `UPDATE sources SET missing=true,missing_since=now() WHERE root_id=$1 AND NOT missing AND NOT EXISTS(SELECT FROM scan_stage WHERE p=relative_path)`, id)
+	if e != nil {
+		return e
+	}
+	// Only compact previously missing sources after a successful, nonempty rescan.
+	// Keep the source/book identity for bookmarks, manual edits and progress.
+	cleaned, e := tx.Exec(ctx, `UPDATE sources s SET cleaned_at=now(),entries='[]',page_count=0,stamp='',issue='',embedded='{}'
+ WHERE s.root_id=$1 AND s.missing AND s.cleaned_at IS NULL AND EXISTS(SELECT FROM scan_stage)
+ AND (EXISTS(SELECT FROM scan_tasks t WHERE t.id=nullif($2::text,'')::uuid AND t.root_id=s.root_id
+      AND t.cleanup_missing AND s.missing_since<t.created_at)
+ OR EXISTS(SELECT FROM scan_schedules cfg WHERE cfg.root_id=s.root_id AND cfg.auto_cleanup
+      AND cfg.retention_days>0 AND s.missing_since<=now()-make_interval(days=>cfg.retention_days)))`, id, taskID)
 	if e != nil {
 		return e
 	}
 	if e = syncShelf(ctx, tx); e != nil {
 		return e
 	}
+	if e = notifyLibraryChanges(ctx, tx, id, token); e != nil {
+		return e
+	}
 	if taskID != "" {
-		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=jsonb_build_object('sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID)
+		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=jsonb_build_object('sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms,'cleaned',$2::bigint) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID, cleaned.RowsAffected())
 		if e != nil {
 			return e
 		}

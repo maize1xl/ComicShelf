@@ -22,8 +22,8 @@ const sections = [
   },
   {
     id: "settings",
-    name: "模块与下载器",
-    hint: "总开关与下载器连接",
+    name: "下载器与限额",
+    hint: "下载器连接与用户限额",
     icon: SlidersHorizontal,
   },
   { id: "sites", name: "站点管理", hint: "站点地址与认证方式", icon: Globe },
@@ -50,12 +50,19 @@ function chooseTab(id: string) {
   drawer.value?.close();
   window.scrollTo({ top: 0 });
 }
-import { request } from "./store";
+import { request, useAdmin } from "./store";
+const admin = useAdmin();
 import PTSites from "./PTSites.vue";
 import PTRules from "./PTRules.vue";
 import CookieSettings from "./CookieSettings.vue";
 type Config = {
   enabled: boolean;
+  download_limits: {
+    daily: number;
+    mib: number;
+    active: number;
+    seconds: number;
+  };
   downloader_url: string;
   username: string;
   has_password: boolean;
@@ -167,20 +174,19 @@ type Overview = {
 const overview = ref<Overview>();
 const rate = (bytes: number) => (bytes / 1048576).toFixed(2) + " MiB/s";
 async function load() {
-  [overview.value, config.value, feeds.value, roots.value] = await Promise.all([
+  config.value = await request<Config>("pt/settings");
+  if (!config.value.enabled) {
+    admin.ptEnabled = false;
+    admin.page = "settings";
+    return;
+  }
+  [overview.value, feeds.value, roots.value] = await Promise.all([
     request<Overview>("pt/overview"),
-    request<Config>("pt/settings"),
     request<Feed[]>("pt/feeds"),
     request<typeof roots.value>("libraries"),
   ]);
-  if (config.value.enabled) {
-    await loadItems();
-    await loadJobs();
-  } else {
-    items.value = [];
-    jobs.value = [];
-    preview.value = null;
-  }
+  await loadItems();
+  await loadJobs();
 }
 async function loadItems() {
   const v = await request<{ items: Item[]; more: boolean }>(
@@ -346,8 +352,7 @@ onMounted(() => run(load));
         <div class="pt-current">
           <component :is="current.icon" :size="18" />
           <div>
-            <strong>{{ current.name }}</strong
-            ><small>{{ current.hint }}</small>
+            <strong>{{ current.name }}</strong><small>{{ current.hint }}</small>
           </div>
         </div>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -422,16 +427,7 @@ onMounted(() => run(load));
           <CookieSettings v-if="tab === 'cloud'" :pt-enabled="config.enabled" />
           <PTRules v-if="tab === 'rules'" />
           <form v-if="tab === 'settings'" @submit.prevent="run(save)">
-            <h2>模块与下载器</h2>
-            <label class="pt-check"
-              ><input
-                type="checkbox"
-                v-model="config.enabled"
-              />启用PT模块</label
-            >
-            <p>
-              关闭会等待正在处理的请求结束，然后阻止新站点访问、订阅调度、下载器请求与入库触发。保留配置和历史，不停止外部下载或做种。普通漫画扫描不受影响。
-            </p>
+            <h2>下载器与限额</h2>
             <label
               >qBittorrent地址<input
                 v-model="config.downloader_url"
@@ -457,6 +453,48 @@ onMounted(() => run(load));
                 aria-label="下载器保存目录"
                 placeholder="下载器所在机器的目录，不是本站Windows路径"
             /></label>
+            <h3>用户下载限制</h3>
+            <p>
+              普通读者和资源管理员按账号分别计量。0
+              表示不限，每天北京时间零点重置。搜索、预览和重复申请同一资源不扣额度。系统管理员免限。
+            </p>
+            <div class="limit-grid">
+              <label
+                >每日申请次数<input
+                  v-model.number="config.download_limits.daily"
+                  type="number"
+                  required
+                  min="0"
+                  max="100000"
+              /></label>
+              <label
+                >每天下载容量（MiB）<input
+                  v-model.number="config.download_limits.mib"
+                  type="number"
+                  required
+                  min="0"
+                  max="1000000000"
+              /></label>
+              <label
+                >同时进行的任务数<input
+                  v-model.number="config.download_limits.active"
+                  type="number"
+                  required
+                  min="0"
+                  max="10000"
+              /></label>
+              <label
+                >申请间隔（秒）<input
+                  v-model.number="config.download_limits.seconds"
+                  type="number"
+                  required
+                  min="0"
+                  max="86400"
+              /></label>
+            </div>
+            <p>
+              启用容量限制后，大小未知的资源无法申请。等待提交、下载中和状态不确定的任务均计入并发。
+            </p>
             <p>
               账号密码与订阅凭据存入数据库，不回显到列表。请限制数据库访问并使用可信内网或HTTPS。
             </p>
@@ -685,7 +723,11 @@ onMounted(() => run(load));
               >
                 <button :disabled="busy" @click="run(() => sync(j.id))">
                   同步任务</button
-                ><button class="danger" :disabled="busy" @click="run(() => ignore(j.id))">
+                ><button
+                  class="danger"
+                  :disabled="busy"
+                  @click="run(() => ignore(j.id))"
+                >
                   停止本地跟踪
                 </button>
               </div>
@@ -722,6 +764,16 @@ onMounted(() => run(load));
   </div>
 </template>
 <style scoped>
+.limit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+.limit-grid label,
+.limit-grid input {
+  min-width: 0;
+  width: 100%;
+}
 .pt-panel {
   container-type: inline-size;
   min-width: 0;

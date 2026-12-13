@@ -138,7 +138,7 @@ func (a api) catalog(g *gin.RouterGroup) {
 			fail(c, 400, "无效的目录编号")
 			return
 		}
-		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,relative_path,format,page_count,jsonb_array_length(entries),issue,missing,embedded,manual,edit_version,encoding_hint FROM sources WHERE root_id=$1 ORDER BY relative_path`, id)
+		rows, e := a.pool.Query(c.Request.Context(), `SELECT id::text,relative_path,format,page_count,jsonb_array_length(entries),issue,missing,embedded,manual,edit_version,encoding_hint FROM sources WHERE root_id=$1 AND cleaned_at IS NULL ORDER BY relative_path`, id)
 		if failed(c, e) {
 			return
 		}

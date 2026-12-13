@@ -51,6 +51,8 @@ func testPTToken(t *testing.T, p *pgxpool.Pool, root string) func() {
 		t.Fatal("PT scoped item missing")
 	}
 	call("/api/v1/pt/settings", "GET", "", 403)
+	call("/api/v1/personal/follows", "GET", "", 403)
+	call("/api/v1/notices/channels", "GET", "", 403)
 	if _, e := p.Exec(ctx, `DELETE FROM api_token_roots WHERE token_id=$1::uuid`, id); e != nil {
 		t.Fatal(e)
 	}
@@ -183,7 +185,7 @@ func testPT(t *testing.T, p *pgxpool.Pool, check func(string, string, string, in
 		calls.Add(1)
 		switch r.URL.Path {
 		case "/rss":
-			fmt.Fprintf(w, `<rss><channel><item><title>PT Fixture Comic</title><guid>stable-one</guid><enclosure url="%s/download?passkey=secret" length="123"/></item></channel></rss>`, server.URL)
+			fmt.Fprintf(w, `<rss><channel><item><title>PT Fixture Comic 第十二卷 [简体]</title><guid>stable-one</guid><enclosure url="%s/download?passkey=secret" length="123"/></item></channel></rss>`, server.URL)
 		case "/api/v2/auth/login":
 			r.ParseForm()
 			if r.Form.Get("username") != "fixture" || r.Form.Get("password") != "secret" {
@@ -243,13 +245,29 @@ func testPT(t *testing.T, p *pgxpool.Pool, check func(string, string, string, in
 	var cfg ptConfig
 	must(json.Unmarshal(check("GET", "/api/v1/pt/settings", "", 200).Body.Bytes(), &cfg))
 	body := fmt.Sprintf(`{"enabled":true,"downloader_url":%q,"username":"fixture","password":"secret","save_path":%q,"revision":%d}`, server.URL, dir, cfg.Revision)
-	check("PUT", "/api/v1/pt/settings", body, 204)
+	check("PUT", "/api/v1/pt/settings", strings.Replace(body, "{", `{"download_limits":{"daily":-1},`, 1), 400)
+	check("PUT", "/api/v1/pt/settings", strings.Replace(body, "{", `{"download_limits":{"daily":10},`, 1), 204)
+	if !strings.Contains(check("GET", "/api/v1/pt/settings", "", 200).Body.String(), `"daily":10`) {
+		t.Fatal("download limits missing")
+	}
 	check("PUT", "/api/v1/pt/settings", body, 409)
 	check("POST", "/api/v1/pt/test", "{}", 200)
 	body = fmt.Sprintf(`{"name":"test","kind":"rss","url":%q,"keyword":"Comic","enabled":true,"interval_minutes":15,"root_id":%q}`, server.URL+"/rss?passkey=secret", root)
 	var created map[string]string
 	must(json.Unmarshal(check("POST", "/api/v1/pt/feeds", body, 200).Body.Bytes(), &created))
 	feed := created["id"]
+	var series, edition string
+	must(p.QueryRow(ctx, `INSERT INTO shelf_series(root_id,match_key,title,aliases) VALUES($1::uuid,'follow','追更测试',ARRAY['PT Fixture Comic']) RETURNING id::text`, root).Scan(&series))
+	must(p.QueryRow(ctx, `INSERT INTO shelf_editions(series_id,language) VALUES($1::uuid,'zh-Hans') RETURNING id::text`, series).Scan(&edition))
+	defer func() {
+		_, err := p.Exec(ctx, `DELETE FROM shelf_editions WHERE id=$1::uuid`, edition)
+		must(err)
+		_, err = p.Exec(ctx, `DELETE FROM shelf_series WHERE id=$1::uuid`, series)
+		must(err)
+	}()
+	followPath := "/api/v1/personal/follows/" + series
+	followBody := fmt.Sprintf(`{"edition_id":%q,"enabled":true}`, edition)
+	check("PUT", followPath, followBody, 204)
 	check("POST", "/api/v1/pt/feeds/"+feed+"/refresh", "{}", 200)
 	check("POST", "/api/v1/pt/feeds/"+feed+"/refresh", "{}", 200)
 	for _, path := range []string{"settings", "feeds", "items"} {
@@ -284,13 +302,44 @@ func testPT(t *testing.T, p *pgxpool.Pool, check func(string, string, string, in
 	if count != 1 {
 		t.Fatal("feed duplicates")
 	}
-	check("POST", "/api/v1/pt/items/"+item+"/download", `{"confirm":false}`, 200)
+	var followed []struct {
+		Matches []struct {
+			ID, Number, Title string
+			Requested         bool
+		}
+	}
+	listFollows := func() {
+		must(json.Unmarshal(check("GET", "/api/v1/personal/follows?series="+series, "", 200).Body.Bytes(), &followed))
+	}
+	listFollows()
+	if len(followed) != 1 || len(followed[0].Matches) != 1 || followed[0].Matches[0].Number != "12" {
+		t.Fatalf("unexpected matches %+v", followed)
+	}
+	must(p.QueryRow(ctx, `SELECT count(*) FROM user_notices WHERE kind='follow' AND target_id=$1::uuid`, item).Scan(&count))
+	if count != 1 {
+		t.Fatal("duplicate or missing notice")
+	}
+	preview := fmt.Sprintf(`{"follow":%q,"expected_title":%q,"confirm":false}`, series, followed[0].Matches[0].Title)
+	testGapFlow(t, p, check, series, edition, root, item, preview)
+	check("PUT", followPath, strings.Replace(followBody, "true", "false", 1), 204)
+	check("POST", "/api/v1/pt/items/"+item+"/download", preview, 409)
+	check("PUT", followPath, followBody, 204)
+	check("POST", "/api/v1/pt/items/"+item+"/download", preview, 200)
 	must(p.QueryRow(ctx, `SELECT count(*) FROM pt_downloads`).Scan(&count))
 	if count != 0 {
 		t.Fatal("preview wrote download")
 	}
 	var job map[string]string
-	must(json.Unmarshal(check("POST", "/api/v1/pt/items/"+item+"/download", `{"confirm":true}`, 202).Body.Bytes(), &job))
+	must(json.Unmarshal(check("POST", "/api/v1/pt/items/"+item+"/download", strings.Replace(preview, "false", "true", 1), 202).Body.Bytes(), &job))
+	listFollows()
+	if !followed[0].Matches[0].Requested {
+		t.Fatal("request not linked")
+	}
+	check("DELETE", followPath, "", 204)
+	listFollows()
+	if len(followed) != 0 {
+		t.Fatal("cancelled follow visible")
+	}
 	check("POST", "/api/v1/pt/items/"+item+"/download", `{"confirm":true}`, 202)
 	check("POST", "/api/v1/pt/downloads/"+job["id"]+"/sync", "{}", 204)
 	check("POST", "/api/v1/pt/downloads/"+job["id"]+"/sync", "{}", 204)

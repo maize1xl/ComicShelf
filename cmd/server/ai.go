@@ -118,6 +118,8 @@ func (a api) aiRoutes(g *gin.RouterGroup) {
 		_ = audit(ctx, a.pool, c.MustGet("admin").(db.AdminRow).ID, "ai.configure", "settings")
 		c.Status(204)
 	})
+	g.POST("/ai/model-test", a.modelProbe(true))
+	g.POST("/ai/models", a.modelProbe(false))
 	g.POST("/ai/test", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 		defer cancel()

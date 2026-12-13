@@ -2,7 +2,19 @@
 
 ComicShelf 是面向个人、家庭和小型团队的自托管漫画管理与在线阅读系统。后端使用 Go，数据库使用 PostgreSQL，前端使用 Vue 3，提供漫画书架、浏览器阅读、多用户授权、个人阅读记录及可选的外部集成。
 
-**当前开发版本 v0.14.0 · 数据库结构版本 16。** 正式镜像以已发布的 Release 为准。 项目持续开发中，尚未达到 v1.0 稳定版验收标准。参考 Komga 的产品与架构思路独立开发，并非 Komga 分支或官方项目。
+[单文件部署](docker-compose.yml) · [Docker Hub](https://hub.docker.com/r/maize1xl/comicshelf) · [正式版本与更新记录](https://github.com/maize1xl/ComicShelf/releases) · [问题反馈](https://github.com/maize1xl/ComicShelf/issues)
+
+**当前源码版本 v0.15.0 · PostgreSQL 结构版本 28。** `latest` 指向最近一次成功发布的镜像。部署前请核对 Release 中的版本和镜像摘要。项目参考 Komga 的架构思路独立开发，仍处于 v1.0 之前的开发阶段。
+
+## v0.15.0 更新重点
+
+- **管理漫画目录**。按目录开启实时监听或定时扫描。文件缺失时可隐藏卷册，恢复后重新关联。目录离线时保留原索引。
+- **追更与补缺**。在作品详情选择版本，查看新卷提醒、缺卷和合集覆盖范围。个人追更需要确认下载。管理员可设置每日次数、容量、并发数和下载间隔。
+- **识别与翻译**。管理员可在阅读器中发起整卷本地 OCR，读者可检索正文和查看译文。翻译会把识别出的文字发送至所选模型。可选外部 OCR 仅提取字母和数字，默认关闭。
+- **阅读与通知**。书架标记新增和更新，阅读器可预加载下一卷。用户可按需配置微信、Telegram、企业微信应用、企业微信群机器人、Bark 或 Webhook。
+- **部署与加速**。数据库、Redis 和目录映射直接填写在 Compose 文件中。静态资源和漫画正文 CDN 可独立开启，正文加速需部署边缘脚本并逐次校验访问权限。
+
+**从旧版升级**时，请先备份数据库及 `/app/data`，将原连接信息和代理设置填入新模板，保留原项目名与存储卷。新模板直接使用 YAML 中的值。
 
 ## 功能概览
 
@@ -43,7 +55,7 @@ ComicShelf 不修改、重命名、重打包、移动或删除漫画源文件。
 - 一个已经存在、容器用户可读取的漫画目录。应用以 UID/GID `10001:10001` 运行；请保证目录可遍历、文件可读。
 - 首次初始化密钥至少 16 字节；建议使用 `openssl rand -hex 32` 生成。
 
-以下命令以 Linux/macOS Shell 为例。在仓库根目录执行：
+使用已发布镜像和外部数据库时，只需下载 [docker-compose.yml](docker-compose.yml)。如需从源码构建，先在 Linux 或 macOS 终端获取仓库。
 
 ```bash
 git clone https://github.com/maize1xl/ComicShelf.git
@@ -67,16 +79,31 @@ volumes:
 
 启动后，在页面 **资源库 → 添加目录** 中选择容器内的 `/media` 或其子目录。页面只能访问已挂载进容器的目录。需要多个宿主机目录时，可复制上述 `type: bind` 挂载项，使用不同的容器目标路径（例如 `/media/library-a`、`/media/library-b`），然后分别在页面添加。保留只读挂载；修改挂载后重新执行 `docker compose up -d`（使用其他文件名时添加对应 `-f` 参数）。
 
-### 方式一：源码构建，使用自带 PostgreSQL
+### 单文件部署，直接填写 PostgreSQL 和 Redis
 
-在项目根目录新建 `.env`，替换示例值：
+已有外部 PostgreSQL 时，将 [docker-compose.yml](docker-compose.yml) 下载到部署目录。直接编辑其中的 `environment` 和漫画目录 `source`，所有参数均在这一份文件中填写。模板使用已发布的 `latest` 镜像，也可将 `image` 改为指定的已发布版本。此模板不创建数据库或 Redis 服务。
 
-```dotenv
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
+- 填写 `DB_POSTGRESQL_HOST`、`DB_POSTGRESQL_PORT`、`DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME` 和 `DB_POSTGRESQL_PASSWORD`。主机地址应在容器内可达。密码中的 `$` 写成 `$$`。
+- 首次启动填写 `COMICSHELF_SETUP_KEY`，使用至少 16 字节的随机密钥。请限制配置文件的读取权限，避免提交或分享含凭据的副本。
+- 默认 `CACHE_BACKEND_TYPE: "memory"`，Redis 地址留空即可。启用外部 Redis 时，将以下两行替换到原位置。密码中的 `@`、`#`、`$` 等字符分别写成 `%40`、`%23`、`%24`。
+
+```yaml
+      CACHE_BACKEND_TYPE: "redis"
+      CACHE_BACKEND_URL: "redis://:PASSWORD@redis.example.com:6379/1"
 ```
 
-数据库名和用户名默认均为 `comicshelf`，可用 `DB_POSTGRESQL_DATABASE`、`DB_POSTGRESQL_USERNAME` 覆盖。密码作为独立字段读取，不需要手动 URL 编码；在 Compose YAML 中直接填写时请正确引用，含 `$` 时按 Compose 规则转义。`.env` 已被 Git 忽略，不能提交真实凭据。
+在配置文件所在目录执行以下命令。显式指定文件可以避免仓库中的 `compose.yaml` 被优先加载。
+
+```bash
+docker compose -f docker-compose.yml config --quiet
+docker compose -f docker-compose.yml up -d
+```
+
+**旧部署升级前**，请把原来的数据库、缓存、镜像标签和代理配置填入所选 Compose 文件。新模板直接读取文件中的值，原有同名环境变量不会覆盖这些值。保留原部署目录、项目名和持久卷，避免误连空库。需要在 Git 工作区配置时，可复制为已忽略的 `docker-compose.local.yml` 并用 `-f docker-compose.local.yml` 启动。
+
+### 方式一：源码构建，使用自带 PostgreSQL
+
+在 `compose.yaml` 中填写 `POSTGRES_PASSWORD` 和首次启动用的 `COMICSHELF_SETUP_KEY`。保留 `&pg_user`、`&pg_database` 和 `&pg_password`，只修改锚点后的引号内容。应用会复用同一组账号、库名和密码。已有 PostgreSQL 数据卷的密码不会随模板修改而自动变更。
 
 ```bash
 docker compose up -d --build
@@ -88,17 +115,7 @@ docker compose logs --tail=100 comicshelf
 
 ### 方式二：源码构建，连接外部 PostgreSQL
 
-提前创建空数据库和专用账号，赋予连接、建表及后续迁移所需权限。在 `.env` 中配置：
-
-```dotenv
-DB_TYPE=postgresql
-DB_POSTGRESQL_HOST=db.example.com
-DB_POSTGRESQL_PORT=5432
-DB_POSTGRESQL_DATABASE=comicshelf
-DB_POSTGRESQL_USERNAME=comicshelf
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-```
+首次部署时提前创建数据库和专用账号，赋予连接、建表及迁移所需权限。直接在 `compose.external.yaml` 的 `environment` 中填写数据库、缓存和初始化密钥，参数与单文件部署相同。
 
 ```bash
 docker compose -f compose.external.yaml up -d --build
@@ -106,24 +123,13 @@ docker compose -f compose.external.yaml up -d --build
 
 应用启动时自动执行数据库迁移，不需要手动执行 SQL。分项配置默认沿用 pgx 的 `prefer` TLS 模式；需要强制 TLS/证书验证时，可在应用进程环境（Docker 中为 `environment`）设置标准 `PGSSLMODE=verify-full` 并挂载证书，或继续使用带 TLS 选项的旧连接 URL（此时不同时设置新 DB 参数）。生产环境应按实际证书配置选择验证方式。
 
-本版数据库仍为 PostgreSQL。MySQL 支持安排在独立兼容版本，当前设置 `DB_TYPE=mysql` 会明确拒绝启动；不会自动迁移或改写现有 PostgreSQL 数据。
+v0.15.0 仅支持 PostgreSQL。MySQL 支持暂缓，后续版本待定。设置 `DB_TYPE=mysql` 会导致启动失败，不会触发 PostgreSQL 数据迁移。
 
 ### 方式三：拉取 Docker Hub 镜像，连接外部 PostgreSQL
 
 仓库提供 [compose.image.yaml](compose.image.yaml)，无需本机构建。镜像支持 Linux AMD64 和 ARM64；标签可用状态以 [GitHub Releases](https://github.com/maize1xl/ComicShelf/releases) 和 Docker Hub 为准。以下新数据库参数与 Redis 配置需使用 **v0.13.0 或更新版本**，旧版镜像不识别这些参数。
 
-在 `.env` 中加入官方发布镜像 `maize1xl/comicshelf:0.13.0`，同时配置外部数据库和初始化密钥；漫画目录直接在 `compose.image.yaml` 中映射：
-
-```dotenv
-COMICSHELF_IMAGE=maize1xl/comicshelf:0.13.0
-DB_TYPE=postgresql
-DB_POSTGRESQL_HOST=db.example.com
-DB_POSTGRESQL_PORT=5432
-DB_POSTGRESQL_DATABASE=comicshelf
-DB_POSTGRESQL_USERNAME=comicshelf
-DB_POSTGRESQL_PASSWORD=REPLACE_WITH_DATABASE_PASSWORD
-COMICSHELF_SETUP_KEY=REPLACE_WITH_RANDOM_SETUP_KEY
-```
+沿用 `compose.image.yaml` 的部署可直接在该文件中填写镜像 `image`、数据库、缓存、初始化密钥和漫画目录，配置与 `docker-compose.yml` 一致。
 
 ```bash
 docker compose -f compose.image.yaml pull
@@ -135,7 +141,7 @@ docker compose -f compose.image.yaml logs --tail=100 comicshelf
 也可先单独拉取镜像：
 
 ```bash
-docker pull maize1xl/comicshelf:0.13.0
+docker pull maize1xl/comicshelf:latest
 ```
 
 镜像标签列表：[Docker Hub · maize1xl/comicshelf](https://hub.docker.com/r/maize1xl/comicshelf/tags)。镜像仍需 PostgreSQL 和漫画目录等运行配置，完整启动请使用上面的 Compose 方式。
@@ -156,7 +162,8 @@ Docker 会根据主机架构选择 `linux/amd64` 或 `linux/arm64` 镜像。长�
 1. 打开首页，填写初始化密钥，创建第一位管理员。管理员密码至少 6 个字符，最多 72 字节；建议使用高强度密码。
 2. 进入 **资源库**，创建资源库并通过服务端目录选择器选择漫画目录，启动扫描。
 3. 在 **扫描任务** 查看状态和异常；扫描完成后进入 **漫画书架** 搜索、查看作品并阅读。
-4. 在资源目录卡片展开 **扫描设置**，按需启用周期扫描。已有目录升级后不会被强制启用计划。
+4. 在资源目录卡片展开 **扫描设置**。每个目录可以独立启用实时监听和定时同步，升级不改变已有定时计划。监听启动、重新连接及文件变化后会合并事件并提交只读扫描。定时同步支持 15 分钟至 7 天，停机期间错过的计划只补一次。NAS 或容器挂载可能不传递文件事件，建议同时开启定时同步。扫描任务中可查看触发来源。
+   扫描成功后默认隐藏缺失漫画，管理员可复核清理或设置保留时间。目录为空、离线或扫描失败时保留原索引。
 5. 进入 **用户与授权** 创建账号、设置角色并分配资源范围。
 6. 在 **个人中心** 管理收藏、书单、书签、历史和阅读偏好；在 **我的账号** 修改头像、密码或管理会话。
 7. 在 **系统设置 → 页面背景** 上传自定义背景或调整透明度。透明度越高背景越淡，默认 65%；拖动即时预览，点击“保存背景”后持久生效，其他用户刷新后应用。
@@ -171,11 +178,64 @@ Docker 会根据主机架构选择 `linux/amd64` 或 `linux/arm64` 镜像。长�
 - OPDS 入口：`/api/v1/opds`，使用 OPDS 1.2 Atom。客户端可使用 Bearer，或以个人令牌作为 Basic 密码。目录需 `library:read`，原文件下载另需 `download:read`。
 - 管理配置和个人头像/背景接口不向 Bearer 令牌开放。以页面说明和实际接口权限为准。
 
-### v0.14 开发版的搜索和分级
+### 全局搜索和作品分级
 
 全局搜索支持中文译名、原名、别名和作者，兼容简繁及全半角。日文作品需先录入对应别名。正文语言在作品详情按版本确认。PT 关闭或没有可用来源时只查本地。PT 筛选作用于本次返回的资源，语言标签来自资源标题，不能代替正文核对。
 
 管理员在 **系统管理 → AI 识别** 填写 OpenAI 兼容接口基础地址、模型名和 SearXNG 检索地址（需启用 JSON 响应）。开启前请确认允许向这些服务发送作品名称、作者及别名。默认关闭，识别结果默认人工复核。可单独选择检查新增作品，以及在作品名、作者和明确分级证据匹配时自动将未分级作品标为成人。分级标签本身不提供访问隔离，请继续按资源库授权。
+
+### 补缺与合集优先
+作品详情按版本分开计算从 1 到已知最高整数编号的缺卷和缺话。明确标注的连续合集按区间覆盖，番外、小数话和无编号单册不参与推断。损坏或已丢失的来源不计入可读覆盖。缺口是推断结果，不能证明出版情况。旧索引保留原分组，错误编号需在目录中复核。
+
+追更卡片中点击「查找已有候选」可从当前启用的订阅及站点搜索记录中匹配，最多返回 100 条。点击「实时搜索补缺」会向可用的 Torznab 站点发送当前展示名，再匹配本地记录。下载前核对语言、版本、范围和来源，确认后下载完整资源。相同用户已申请的覆盖范围会从补缺候选中排除。
+
+作品详情可选择「优先显示合集」。同一版本、同一编号类型下，只有可读合集的平均页数不低于已覆盖的可读单册均值时才建议折叠。未知页数保留原卷。页数无法证明画质或内容完整，仅改变本人作品详情列表。编辑时展示全部，随时可以恢复，不移动文件、不影响做种、进度或书签。
+
+### 下载限制
+管理员在「PT 与订阅 → 模块与下载器」设置统一规则。默认各项为 0，即不限。读者与资源管理员按账号独立核算每日申请次数、每日 MiB、并发数和最短申请间隔。系统管理员及管理员自动订阅免限。每日按北京时间零点重置，并发含待提交、已提交和状态不确定的任务。容量按申请时站点声明的完整大小计算，启用容量限制时拒绝大小未知的资源。不同用户共享同一任务时分别记账，重复申请、预览不重复计费，超限返回 429 并记入审计。
+
+### 书架与阅读器
+
+书架对最近 7 天内扫描入库和内容更新的作品显示角标。接近卷尾时，阅读器低优先级预取下一卷的续读页或首页。节省流量模式或 2G 网络不预取，预取不写入阅读进度。
+
+在阅读设置中展开「正文识别与翻译」。管理员可对图片目录、漫画压缩包或 PDF 发起整卷识别，支持简繁中文、英文、日文及竖排日文。Node 运行环境使用 `cmd/media` 随附的 Tesseract 语言包，本地运行前执行 `npm ci --prefix cmd/media`。任务逐页执行，取消后保留已处理页面。有权阅读的账号可以查看原文、译文并在本卷中查找文字，检索最多返回 50 条。图片质量、竖排布局和分镜会影响文字和阅读顺序。
+
+翻译需单独选择目标语言，并由管理员确认将各页识别文字发给 AI 设置中保存的模型，可能产生费用。分级开关独立控制分级，不会自动触发翻译。模型配置变更后需重新确认。结果按来源和媒体版本分开存储，不覆盖原图。EPUB 暂不使用图片 OCR。
+
+### 外部 OCR（可选）
+
+管理员在「AI 识别 → 外部 OCR」填写完整的 `/captcha/base64` 地址。启用外部 OCR、允许成人漫画调用外部 OCR 两个开关默认都关闭。总开关关闭时禁止所有外部识别。开启后，非成人作品可用，成人作品还需单独放行，未分级作品不可用。分级依赖作品元数据，请先核对。每页发送前复核权限和配置，撤销许可后不会继续发送后续页面。已发出的请求无法撤回。
+
+管理员在阅读器中选择「外部 OCR · 仅字母数字」并确认后才提交整卷处理。服务接收逐页 JPEG 图片，可能转发至百度并产生费用，请仅使用可信服务。该接口只返回字母和数字，结果与本地正文分开保存。中文、日文和完整英文正文请继续使用本地识别。翻译授权与外部 OCR 分开管理。
+
+### 漫画正文 CDN（默认关闭）
+
+将仓库根目录 `page-edge.mjs` 作为模块型 Worker 部署到本站 HTTPS 域名的 `/api/v1/sources/*/pages/*` 路由，运行环境须支持 `caches.open` 和同域 `fetch` 回源。只使用受信任的边缘服务，边缘能够接触会话和漫画图片。禁止对 `/api/*` 另加共享缓存规则，保留 Cookie、ETag、If-None-Match 和自定义响应头，关闭查询串日志。随后在系统设置中打开漫画正文 CDN，保存并重新打开卷册。无需填写静态资源域名。
+
+签名绑定会话、来源和内容版本，有效期 10 分钟。每次请求都由源站重新检查账号和资源库权限。仅在源站确认签名并返回匹配的 304 时，脚本才会使用内部缓存的 WebP。查看 `X-ComicShelf-Edge` 的 `miss` 和 `hit` 验证效果。过期后阅读器回退到普通鉴权路径，重新打开卷册获取新签名。关闭开关会使旧签名失效，`/?cdn=off` 可绕过加速。EPUB 插图、封面和下载不参与。
+
+### 静态资源 CDN
+
+在系统设置配置专用 HTTPS 静态域名，默认关闭。先让 CDN 回源 `/assets/`，保留跨域头和内容原样，禁止脚本二次压缩改写。版本化资源缓存一年，入口脚本与样式使用 SHA-384 完整性校验。配置错误可从 `/?cdn=off#page/settings` 回到本站资源。不要将 `/api/` 或登录页面加入 CDN 共享缓存。此配置不会代办服务商域名、证书和回源设置。
+
+### 个人消息通知
+在「消息通知 → 消息推送设置」配置个人渠道。PT 关闭后仍能接收新作品、作品更新和管理范围内的扫描异常。微信使用第三方 [Server酱 Turbo](https://sct.ftqq.com/sendkey)，绑定微信后填写 SCT 开头的 SendKey。Telegram 使用 [Bot API](https://core.telegram.org/bots/api#sendmessage)，通过 @BotFather 创建机器人，先向机器人发送 /start，再填写 Bot Token 和 Chat ID。服务器需要能通过 HTTPS 访问相应平台。保存后可点击「发送测试」，核实接收方后勾选「启用推送」并保存。
+
+其余四种渠道也在同一面板配置。修改凭据时填写完整，全部留空可保留原有配置。
+
+| 渠道 | 配置及接收范围 |
+| --- | --- |
+| 企业微信应用 | 填写 CorpID、AgentId、应用 Secret 和一个接收成员 UserID。核对应用可见范围和可信 IP，不支持全员广播。 |
+| 企业微信群机器人 | 填写企业微信官方机器人 Webhook 完整地址或 Key。发送测试也会通知整个群。 |
+| Bark | 填写设备密钥。默认使用 `https://api.day.app`，也可填写自建服务基础地址，自动追加 `/push`。 |
+| 通用 Webhook | 填写完整接收地址，可选 Bearer 令牌。POST JSON 字段为 `source`、`event`、`title`、`message`。事件为 `test`、`library.new`、`library.update`、`scan.issue`、`follow`、`pt.download`、`pt.import.indexed` 或 `pt.import.issue`，HTTP 2xx 视为接受。 |
+
+自建 Bark 与 Webhook 只允许公网 HTTPS 443 端口，直连且不跟随重定向。六个渠道默认关闭，可分别选择新作品、作品更新、扫描异常（限有权管理目录的用户）、追更、下载完成和入库结果。渠道只收到固定事件摘要，不包含漫画名、文件路径或 PT 凭据。仅推送新事件，不补发历史通知。PT 关闭时仅暂停追更与下载相关推送。账号停用后暂停全部推送。停用、解绑、更换凭据或更改事件选择会作废原有待发通知。限流或服务端暂时异常时最多重试两次，网络结果不明时请到站内核对。凭据加密依赖持久化的 `data/integration.key`。渠道接受请求不保证终端收到消息。
+
+### 作品追更
+管理员开启 PT 并启用 RSS 或 Torznab 订阅后，读者可在作品详情选择一个本地版本，点击「开启追更」。收藏不会自动开启追更。到「个人中心 → 我的追更」查看每部作品最近 50 条匹配、暂停、恢复或取消。取消会清除本作追更候选，保留通知、下载任务和漫画文件。
+
+追更随订阅刷新运行，仅处理首次入库且通过订阅规则的候选，不额外轮询站点。按原名、中文名或别名匹配，按选定版本可读卷册的最高卷号和话号分别判断，合集取范围上限，番外单独比较。新订阅资源也会自动匹配已有编号间的缺口。明确语言冲突时跳过，未知语言、同名作品、合集和版本请在申请前人工核对。个人追更只提醒，管理员原有订阅规则仍可独立自动下载。
 
 ### 可选 PT 集成
 
@@ -250,11 +310,11 @@ $env:COMICSHELF_SETUP_KEY = 'REPLACE_WITH_RANDOM_SETUP_KEY'
 
 ### 可选 Redis 缓存
 
-默认 `CACHE_BACKEND_TYPE=memory`，不需要 Redis。使用外部 Redis 时，在 `.env` 或 Compose 的 `environment` 中配置：
+默认使用本机内存。使用外部 Redis 时，直接修改 Compose 文件 `environment` 下的两项。
 
-```dotenv
-CACHE_BACKEND_TYPE=redis
-CACHE_BACKEND_URL=redis://:YOUR_PASSWORD@redis:6379/1
+```yaml
+      CACHE_BACKEND_TYPE: "redis"
+      CACHE_BACKEND_URL: "redis://:YOUR_PASSWORD@redis:6379/1"
 ```
 
 `redis` 主机名需要能在应用所在的 Docker 网络解析；Redis URL 内的密码特殊字符需 URL 编码。Redis 作为共享图片缓存层，保留本机内存和磁盘缓存，鉴权仍由应用完成。连接失败时短超时回退并暂停重试 30 秒，不阻断阅读。Redis 图片条目最多 8 MiB、保留 24 小时，较大的图片走本机缓存；Redis 实例的总容量与淘汰策略由 Redis 管理员配置。
@@ -315,9 +375,9 @@ go vet ./...
 
 `main` 通过分支保护管理：修改走 Pull Request，合并前需通过 `test` 和 `image` 检查并与最新主分支保持同步，解决所有评审讨论；禁止强推和删除，管理员同样遵守。单人维护不强制额外审批。
 
-v0.12.1 已通过云端前端构建、PostgreSQL 集成测试、Go 测试与 vet，以及双架构镜像构建和 Docker Hub 推送，见[成功发布记录](https://github.com/maize1xl/ComicShelf/actions/runs/48995427538)。该次发布后已通过匿名 Registry 请求确认 `0.12.1` 和当时的 `latest` 均包含 AMD64/ARM64，且指向相同镜像清单。后续发布状态请查看 Releases 与 Actions 记录。
+在 [Actions 运行记录](https://github.com/maize1xl/ComicShelf/actions) 中查看 `test`、`smoke` 和 `image`。`test` 校验 Compose 模板、前端、Go 服务和边缘缓存逻辑。`smoke` 分别启动 AMD64 与 ARM64 容器，检查新库初始化、健康接口、首页资源和离线 OCR 语言包加载。两种架构通过后才会进入 `image` 构建。
 
-本机没有 Docker，尚未完成容器启动和健康检查验收；镜像构建成功不等于完整部署验收。真实 OIDC 服务商、第三方 OPDS 客户端和 PT 跨机器自动入库仍需按部署环境验证。
+部署后请按实际环境验证 OIDC 登录、OPDS 客户端、PT 下载路径映射、通知投递和 CDN 回源权限。
 
 ## 目录结构
 

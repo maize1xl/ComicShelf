@@ -23,7 +23,7 @@ const failed = ref(false);
       "
       loading="lazy"
       decoding="async"
-      :src="`/api/v1/sources/${props.id}/cover?v=${encodeURIComponent(revision || '')}`"
+      :src="`/api/v1/sources/${props.id}/cover?cs_static=cover&v=${encodeURIComponent(revision || '')}`"
       alt=""
       @error="failed = true"
     />

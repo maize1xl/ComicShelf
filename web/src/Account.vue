@@ -209,7 +209,7 @@ onMounted(() => run(load));
                 v-if="avatarPreview || admin.avatarVersion"
                 :src="
                   avatarPreview ||
-                  '/api/v1/account/avatar?v=' + admin.avatarVersion
+                  '/api/v1/account/avatar?cs_static=avatar&v=' + admin.avatarVersion
                 "
                 alt="头像预览"
               /><span v-else>{{

@@ -83,7 +83,8 @@ const groups = computed(() => [
     items: [
       { id: "shelf", label: "漫画书架", icon: BookOpen },
       { id: "search", label: "全局搜索", icon: Search },
-      { id: "downloads", label: "下载与通知", icon: Rss },
+      ...(admin.ptEnabled ? [{ id: "downloads", label: "下载中心", icon: Rss }] : []),
+      { id: "notices", label: "消息通知", icon: Bell },
       { id: "personal", label: "个人中心", icon: Heart },
     ],
   },
@@ -97,7 +98,7 @@ const groups = computed(() => [
             { id: "tasks", label: "扫描任务", icon: ListTodo },
             ...(admin.isAdmin
               ? [
-                  { id: "pt", label: "PT与订阅", icon: Rss },
+                  ...(admin.ptEnabled ? [{ id: "pt", label: "PT与订阅", icon: Rss }] : []),
                   { id: "classification", label: "分类规则", icon: Settings },
                 ]
               : []),
@@ -130,7 +131,7 @@ const heading = computed(
       ?.label || "我的账号",
 );
 const avatar = computed(() =>
-  admin.avatarVersion ? `/api/v1/account/avatar?v=${admin.avatarVersion}` : "",
+  admin.avatarVersion ? `/api/v1/account/avatar?cs_static=avatar&v=${admin.avatarVersion}` : "",
 );
 const initial = computed(() =>
   (admin.displayName || admin.name || "C").slice(0, 1).toUpperCase(),
@@ -168,9 +169,9 @@ const profileLinks = computed(() => [
       ]
     : [
         {
-          id: "downloads",
-          label: "下载与通知",
-          description: "查看下载进度和站内消息",
+          id: "notices",
+          label: "消息通知",
+          description: "查看站内消息和设置推送渠道",
           icon: Bell,
         },
       ]),
@@ -386,8 +387,8 @@ onBeforeUnmount(() => {
       <button
         class="icon-button notice-link"
         :aria-label="`通知，${unread} 条未读`"
-        title="下载与通知"
-        @click="navigate('downloads')"
+        title="消息通知"
+        @click="navigate('notices')"
       >
         <Bell :size="20" /><small v-if="unread">{{
           unread > 99 ? "99+" : unread

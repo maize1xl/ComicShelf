@@ -52,6 +52,20 @@ func (a api) enqueueScan(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
+	if c.Query("cleanup") == "missing" {
+		if c.GetString("role") != "admin" || c.GetBool("token") {
+			fail(c, 403, "仅系统管理员可清理缺失记录")
+			return
+		}
+		if !created {
+			fail(c, 409, "该目录正在扫描，请完成后再清理")
+			return
+		}
+		_, e = tx.Exec(ctx, `UPDATE scan_tasks SET cleanup_missing=true WHERE id=$1::uuid`, id)
+		if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "task.cleanup_missing", id)) {
+			return
+		}
+	}
 	var state string
 	e = tx.QueryRow(ctx, `SELECT state FROM scan_tasks WHERE id=$1::uuid`, id).Scan(&state)
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
@@ -161,7 +175,7 @@ func (a api) listTasks(c *gin.Context) {
 	}
 }
 func (a api) management(c *gin.Context) {
-	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text,l.name,r.root_path AS path,r.status,r.scan_note,r.scanned_at,count(s.id) FILTER(WHERE NOT s.missing) AS sources,count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,count(s.id) FILTER(WHERE s.missing) AS missing,coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY r.id,l.name ORDER BY l.name,r.root_path`)
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text,l.name,r.root_path AS path,r.status,r.scan_note,r.scanned_at,count(s.id) FILTER(WHERE NOT s.missing) AS sources,count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,coalesce(sum(s.page_count) FILTER(WHERE NOT s.missing),0)::bigint AS pages FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN sources s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` GROUP BY r.id,l.name ORDER BY l.name,r.root_path`)
 	if failed(c, e) {
 		return
 	}
@@ -179,7 +193,9 @@ func (a api) management(c *gin.Context) {
 	}
 }
 func (a api) listSchedules(c *gin.Context) {
-	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
+	rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS root_id,l.name,r.root_path AS path,coalesce(s.enabled,false) AS enabled,coalesce(s.watch_enabled,false) AS watch_enabled,
+ CASE WHEN NOT coalesce(s.watch_enabled,false) THEN 'off' WHEN s.watch_checked_at IS NULL OR s.watch_checked_at < now()-interval '90 seconds' THEN 'starting' ELSE s.watch_state END AS watch_state,
+ coalesce(s.interval_minutes,1440) AS interval_minutes,coalesce(s.revision,0) AS revision,coalesce(s.hide_missing,true) AS hide_missing,coalesce(s.auto_cleanup,false) AS auto_cleanup,coalesce(s.retention_days,0) AS retention_days,s.next_run_at,s.last_enqueued_at FROM library_roots r JOIN libraries l ON l.id=r.library_id LEFT JOIN scan_schedules s ON s.root_id=r.id WHERE `+scopeSQL(c, "r.id")+` ORDER BY l.name,r.root_path`)
 	if failed(c, e) {
 		return
 	}
@@ -192,6 +208,10 @@ func (a api) saveSchedule(c *gin.Context) {
 	var in struct {
 		Enabled  bool  `json:"enabled"`
 		Minutes  int   `json:"interval_minutes"`
+		Watch    *bool `json:"watch_enabled"`
+		Hide     *bool `json:"hide_missing"`
+		Cleanup  *bool `json:"auto_cleanup"`
+		Days     *int  `json:"retention_days"`
 		Revision int64 `json:"revision"`
 	}
 	if c.ShouldBindJSON(&in) != nil || in.Minutes < 15 || in.Minutes > 10080 || in.Revision < 0 {
@@ -207,11 +227,25 @@ func (a api) saveSchedule(c *gin.Context) {
 	if failed(c, taskLock(ctx, tx)) {
 		return
 	}
+	if (in.Cleanup != nil || in.Days != nil) && (c.GetString("role") != "admin" || c.GetBool("token")) {
+		fail(c, 403, "仅系统管理员可配置缺失清理")
+		return
+	}
+	if in.Days != nil && *in.Days != 0 && *in.Days != 7 && *in.Days != 30 && *in.Days != 90 {
+		fail(c, 400, "保留时间仅支持永久、7、30 或 90 天")
+		return
+	}
 	_, e = tx.Exec(ctx, `INSERT INTO scan_schedules(root_id) VALUES($1::uuid) ON CONFLICT DO NOTHING`, c.Param("id"))
 	if failed(c, e) {
 		return
 	}
-	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),next_run_at=CASE WHEN $2 THEN now()+make_interval(mins=>$3) ELSE NULL END WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision)
+	tag, e := tx.Exec(ctx, `UPDATE scan_schedules SET enabled=$2,interval_minutes=$3,revision=revision+1,updated_at=now(),
+ watch_enabled=coalesce($8::boolean,watch_enabled),
+ watch_pending_at=CASE WHEN $8=false THEN NULL ELSE watch_pending_at END,
+ watch_checked_at=CASE WHEN $8 IS NOT NULL AND $8<>watch_enabled THEN NULL ELSE watch_checked_at END,
+ hide_missing=coalesce($5,hide_missing),auto_cleanup=coalesce($6,auto_cleanup),retention_days=coalesce($7,retention_days),
+ next_run_at=CASE WHEN NOT $2 THEN NULL WHEN enabled AND interval_minutes=$3 THEN next_run_at ELSE now()+make_interval(mins=>$3) END
+ WHERE root_id=$1::uuid AND revision=$4`, c.Param("id"), in.Enabled, in.Minutes, in.Revision, in.Hide, in.Cleanup, in.Days, in.Watch)
 	if failed(c, e) {
 		return
 	}
@@ -274,6 +308,27 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 		}
 		_, e = tx.Exec(ctx, `UPDATE scan_schedules SET next_run_at=now()+make_interval(mins=>interval_minutes),last_enqueued_at=now() WHERE root_id=$1::uuid`, root)
 		if e != nil {
+			return nil, e
+		}
+	}
+	// A queued scan covers earlier changes. A running scan may have passed
+	// the changed file already, so leave its pending marker for the next claim.
+	rows, e = tx.Query(ctx, `SELECT s.root_id::text FROM scan_schedules s
+ WHERE watch_enabled AND watch_pending_at <= now()-interval '4 seconds'
+ AND NOT EXISTS (SELECT FROM scan_tasks t WHERE t.root_id=s.root_id AND t.state='running')
+ ORDER BY watch_pending_at LIMIT 100 FOR UPDATE OF s`)
+	if e != nil {
+		return nil, e
+	}
+	roots, e = pgx.CollectRows(rows, pgx.RowTo[string])
+	if e != nil {
+		return nil, e
+	}
+	for _, root := range roots {
+		if _, _, e = enqueueTask(ctx, tx, root, "watch", pgtype.UUID{}); e != nil {
+			return nil, e
+		}
+		if _, e = tx.Exec(ctx, `UPDATE scan_schedules SET watch_pending_at=NULL WHERE root_id=$1::uuid`, root); e != nil {
 			return nil, e
 		}
 	}
@@ -344,6 +399,9 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 		_, e = tx.Exec(finish, `UPDATE scan_tasks SET lease_until=now()-interval '1 second',note='服务停止，等待恢复' WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running'`, j.ID, j.Token)
 	} else {
 		_, e = tx.Exec(finish, `WITH ended AS (UPDATE scan_tasks t SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),lease_until=NULL,note=CASE WHEN cancel_requested THEN '任务已取消，原索引保留' ELSE r.scan_note END,result=jsonb_build_object('outcome',r.status) FROM library_roots r WHERE t.id=$1::uuid AND t.lease_token=$2::uuid AND t.state='running' AND r.id=t.root_id RETURNING t.id,t.state) INSERT INTO security_events(action,target) SELECT 'task.'||state,id::text FROM ended`, j.ID, j.Token)
+	}
+	if e == nil && parent.Err() == nil {
+		e = notifyFailedScan(finish, tx, j)
 	}
 	if e == nil {
 		e = tx.Commit(finish)

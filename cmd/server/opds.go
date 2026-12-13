@@ -95,9 +95,9 @@ func (a api) opdsCatalog(c *gin.Context) {
 			feed.Links = append(feed.Links, opdsLink{"next", opdsType, link(page + 1)})
 			break
 		}
-		item := opdsEntry{ID: "urn:uuid:" + id, Title: title + " · " + filepath.Base(path), Updated: updated.UTC().Format(time.RFC3339), Summary: original, Links: []opdsLink{{"http://opds-spec.org/image/thumbnail", "image/webp", "/api/v1/opds/sources/" + id + "/cover"}}}
+		item := opdsEntry{ID: "urn:uuid:" + id, Title: title + " · " + filepath.Base(path), Updated: updated.UTC().Format(time.RFC3339), Summary: original, Links: []opdsLink{{"http://opds-spec.org/image/thumbnail", "image/webp", "/api/v1/opds/sources/" + id + "/cover?cs_static=cover"}}}
 		if hasScope(c, "download:read") {
-			item.Links = append(item.Links, opdsLink{"http://opds-spec.org/acquisition", opdsMIME(format), "/api/v1/opds/sources/" + id + "/file"})
+			item.Links = append(item.Links, opdsLink{"http://opds-spec.org/acquisition", opdsMIME(format), "/api/v1/opds/sources/" + id + "/file?cs_static=download"})
 		}
 		feed.Entries = append(feed.Entries, item)
 	}

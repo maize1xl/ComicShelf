@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { Activity, TextSearch, LoaderCircle, Check, X } from "lucide-vue-next";
 import { Sparkles, Globe, Server, ClipboardCheck } from "lucide-vue-next";
 import { request } from "./store";
+import OCRSettings from "./OCRSettings.vue";
 type Config = {
   enabled: boolean;
   auto_check: boolean;
@@ -76,6 +78,35 @@ async function save() {
   });
   await load();
   message.value = "设置已保存";
+}
+const picker = ref<HTMLDialogElement>(), models = ref<string[]>([]), filter = ref("");
+const probing = ref(""), probeError = ref(""), probeNote = ref("");
+const matches = computed(() => models.value.filter(id => id.toLowerCase().includes(filter.value.trim().toLowerCase())));
+watch([() => cfg.value?.endpoint, () => cfg.value?.model, key, clear], () => {
+  probeNote.value = probeError.value = "";
+  picker.value?.close();
+});
+async function probe(action: "models" | "model-test") {
+  if (!cfg.value) return;
+  probing.value = action;
+  probeNote.value = probeError.value = "";
+  const { endpoint, model, revision } = cfg.value;
+  try {
+    const result = await request<string[]>(`ai/${action}`, "POST", {
+      endpoint, model, revision, key: clear.value ? "" : key.value, clear_key: clear.value,
+    });
+    if (action === "model-test") probeNote.value = `${model} 已正常响应`;
+    else if (!result.length) probeError.value = "当前连接未返回可选模型，可手动填写模型名称。";
+    else {
+      models.value = result;
+      filter.value = "";
+      picker.value?.showModal();
+    }
+  } catch (e) {
+    probeError.value = e instanceof Error ? e.message : "请求失败，请检查模型连接";
+  } finally {
+    probing.value = "";
+  }
 }
 async function test() {
   await request("ai/test", "POST", {});
@@ -171,12 +202,22 @@ onMounted(() => run(load));
                 v-model.trim="cfg.endpoint"
                 placeholder="https://api.example.com/v1"
                 :required="cfg.enabled" /></label
-            ><label
-              >模型名称<input
-                v-model.trim="cfg.model"
-                placeholder="填写服务商提供的模型 ID"
-                :required="cfg.enabled" /></label
-            ><label
+            >
+            <label for="ai-model">模型名称</label>
+            <div class="model-box">
+              <input id="ai-model" v-model.trim="cfg.model" placeholder="填写或选择模型 ID" :required="cfg.enabled" />
+              <div class="model-tools">
+                <button type="button" title="测试当前模型（可能产生少量费用）" aria-label="测试当前模型" :disabled="!cfg.endpoint || !cfg.model" @click="run(() => probe('model-test'))">
+                  <LoaderCircle v-if="probing === 'model-test'" class="animate-spin" :size="19"/><Activity v-else :size="19"/>
+                </button>
+                <button type="button" title="获取并选择模型" aria-label="获取并选择模型" :disabled="!cfg.endpoint" @click="run(() => probe('models'))">
+                  <LoaderCircle v-if="probing === 'models'" class="animate-spin" :size="19"/><TextSearch v-else :size="19"/>
+                </button>
+              </div>
+            </div>
+            <p v-if="probeError" role="alert">{{ probeError }}</p>
+            <p v-else-if="probeNote || probing" role="status" class="break-all">{{ probeNote || (probing === 'models' ? '正在获取模型…' : '正在测试模型…') }}</p>
+            <label
               >API Key<input
                 type="password"
                 autocomplete="new-password"
@@ -220,6 +261,22 @@ onMounted(() => run(load));
         </div>
       </fieldset>
     </form>
+    <dialog v-if="cfg" ref="picker" class="model-dialog" aria-label="选择模型" @click.self="picker?.close()" @close="models = []">
+      <div>
+        <div class="row">
+          <h2>选择模型 · {{ matches.length }}</h2>
+          <button type="button" aria-label="关闭" @click="picker?.close()"><X :size="18"/></button>
+        </div>
+        <input autofocus type="search" v-model="filter" aria-label="搜索模型" placeholder="搜索模型 ID" @keydown.enter.prevent="matches.length === 1 && (cfg.model = matches[0]!, picker?.close())" />
+        <div class="model-list">
+          <button v-for="id in matches" :key="id" type="button" :aria-pressed="cfg.model === id" @click="cfg.model = id; picker?.close()">
+            <span>{{ id }}</span><Check v-if="cfg.model === id" :size="17" class="shrink-0"/>
+          </button>
+          <p v-if="!matches.length">没有匹配的模型，请换个关键词。</p>
+        </div>
+      </div>
+    </dialog>
+    <OCRSettings />
     <section v-if="cfg?.enabled && !dirty">
       <h2>手动识别</h2>
       <form
@@ -357,6 +414,22 @@ onMounted(() => run(load));
 .ai .tick input {
   width: auto;
 }
+.columns section { min-width: 0; }
+.model-box { position: relative; margin-top: .4rem; }
+.ai #ai-model { padding-right: calc(2 * var(--action-height) + 8px); min-height: var(--action-height); }
+.model-tools { position: absolute; inset: 0 3px 0 auto; display: flex; align-items: center; }
+#app .ai .model-tools button {
+  width: var(--action-height); min-width: 0; height: calc(var(--action-height) - 4px); min-height: 0;
+  background: transparent; color: var(--muted); padding: 0; border: 0; box-shadow: none;
+}
+#app .ai .model-tools button:enabled:hover, #app .ai .model-list button[aria-pressed="true"] {
+  background: var(--action-soft); color: var(--action-accent);
+}
+.model-dialog { margin: auto; padding: 0; width: min(28rem, 92vw); max-height: 88dvh; background: var(--card); color: inherit; border: 1px solid var(--line); border-radius: 16px; }
+.model-dialog::backdrop { background: rgb(12 18 39 / 45%); }
+.model-dialog > div { display: grid; gap: .8rem; padding: 1rem; grid-template-columns: minmax(0, 1fr); }
+.model-list { display: grid; gap: .35rem; max-height: 50dvh; overflow: auto; overscroll-behavior: contain; }
+#app .ai .model-list button { justify-content: space-between; text-align: left; white-space: normal; overflow-wrap: anywhere; height: auto; padding: .55rem .75rem; }
 .columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

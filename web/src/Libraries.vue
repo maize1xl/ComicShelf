@@ -32,15 +32,22 @@ type Source = {
   parts: number;
   issue: string;
   missing: boolean;
+  missing_since: string | null;
 };
 type Schedule = {
   root_id: string;
   enabled: boolean;
   interval_minutes: number;
+  watch_enabled: boolean;
+  watch_state: "off" | "starting" | "active" | "retry";
+  hide_missing: boolean;
+  auto_cleanup: boolean;
+  retention_days: number;
   revision: number;
   next_run_at: string | null;
   last_enqueued_at: string | null;
 };
+const watchLabels = { off: "已关闭", starting: "启动中", active: "监听中", retry: "连接异常，正在重试" };
 const schedules = ref<Schedule[]>([]);
 const scheduleDraft = ref<Schedule | null>(null);
 const scheduleNotice = ref("");
@@ -68,6 +75,12 @@ async function saveSchedule() {
   await request(`schedules/${draft.root_id}`, "PUT", {
     enabled: draft.enabled,
     interval_minutes: draft.interval_minutes,
+    watch_enabled: draft.watch_enabled,
+    hide_missing: draft.hide_missing,
+    ...(admin.isAdmin ? {
+      auto_cleanup: draft.auto_cleanup,
+      retention_days: draft.retention_days,
+    } : {}),
     revision: draft.revision,
   });
   scheduleDraft.value = null;
@@ -132,11 +145,14 @@ async function act(fn: () => Promise<void>) {
     error.value = e instanceof ApiError ? e.message : "连接失败，请刷新重试";
   } finally {
     busy.value = false;
-    if (alive && running.value)
-      timer = window.setTimeout(() => act(load), 1800);
+    if (alive && (running.value || schedules.value.some(s => s.watch_enabled || s.enabled))) {
+      const fast = running.value || schedules.value.some(s => s.watch_state === "starting");
+      timer = window.setTimeout(() => act(() => load(true)), fast ? 1800 : 15000);
+    }
   }
 }
-async function load() {
+async function load(poll = false) {
+  const previous = roots.value.find(r => r.id === active.value);
   const [libraries, plans] = await Promise.all([
     request<Library[]>("libraries"),
     request<Schedule[]>("schedules"),
@@ -145,7 +161,9 @@ async function load() {
   schedules.value = plans || [];
   if (!loaded.value) adding.value = !roots.value.length;
   loaded.value = true;
-  if (active.value && !running.value) await details(active.value);
+  const current = roots.value.find(r => r.id === active.value);
+  if (active.value && (!poll || previous?.scanned_at !== current?.scanned_at || previous?.status !== current?.status)
+      && !["queued", "running"].includes(current?.status ?? "")) await details(active.value);
 }
 async function create() {
   await request("libraries", "POST", { name: name.value, path: path.value });
@@ -153,8 +171,14 @@ async function create() {
   adding.value = false;
   await load();
 }
-async function scan(id: string) {
-  await request(`libraries/${id}/scan`, "POST", {});
+function confirmCleanup(root: Library) {
+  if (window.confirm(`重新扫描「${root.name}」并清理仍缺失的 ${root.missing} 条记录？\n本次忽略保留期限。不会删除漫画文件、收藏、书签或阅读进度。`)) {
+    void act(() => scan(root.id, true));
+  }
+}
+async function scan(id: string, cleanup = false) {
+  await request(`libraries/${id}/scan${cleanup ? '?cleanup=missing' : ''}`, "POST", {});
+  scheduleNotice.value = cleanup ? "已提交复核扫描，成功后清理仍然缺失的记录。" : "";
   active.value = id;
   sources.value = [];
   filter.value = "";
@@ -268,7 +292,9 @@ act(load);
     <div v-if="scheduleMap[r.id]" class="library-schedule">
       <div class="schedule-summary">
         <div>
-          <strong>自动扫描</strong
+          <strong>实时监听</strong>
+          <span>{{ watchLabels[scheduleMap[r.id]!.watch_state] }}</span>
+          <strong>定时同步</strong
           ><span>{{
             scheduleMap[r.id]?.enabled
               ? "每 " + intervalText(scheduleMap[r.id]!.interval_minutes)
@@ -299,13 +325,13 @@ act(load);
         class="schedule-editor"
         @submit.prevent="act(saveSchedule)"
       >
-        <label class="schedule-toggle"
-          ><input
-            type="checkbox"
-            v-model="scheduleDraft.enabled"
-            :disabled="busy"
-          />启用自动扫描</label
-        >
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.watch_enabled" :disabled="busy" />实时监听文件变化
+        </label>
+        <p>启动、重连或文件变化后自动扫描。连续变化会合并处理。NAS 或容器挂载可能漏报，建议同时开启定时同步。</p>
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.enabled" :disabled="busy" />定时同步
+        </label>
         <label
           >扫描间隔（分钟）<input
             type="number"
@@ -317,8 +343,7 @@ act(load);
             :disabled="busy"
         /></label>
         <p>
-          支持 15 分钟至 7
-          天；停机错过的计划只补一次。关闭自动扫描不会取消已创建的任务。
+          支持 15 分钟至 7 天。停机错过的计划只补一次。关闭监听或定时同步后，已创建的任务会继续执行。
         </p>
         <small
           >最近调度
@@ -326,6 +351,25 @@ act(load);
             scheduleTime(scheduleMap[r.id]?.last_enqueued_at)
           }}（北京时间）</small
         >
+        <h3 class="mt-4 font-semibold">缺失文件处理</h3>
+        <label class="schedule-toggle">
+          <input type="checkbox" v-model="scheduleDraft.hide_missing" :disabled="busy" />自动隐藏缺失漫画
+        </label>
+        <p>扫描后隐藏缺失卷册。整部作品都缺失时从书架隐藏。全局搜索始终只显示有文件的作品。</p>
+        <template v-if="admin.isAdmin">
+          <label class="schedule-toggle">
+            <input type="checkbox" v-model="scheduleDraft.auto_cleanup" :disabled="busy"
+              @change="scheduleDraft.auto_cleanup && !scheduleDraft.retention_days && (scheduleDraft.retention_days = 30)" />自动清理缺失记录
+          </label>
+          <label>缺失记录保留时间
+            <select v-model.number="scheduleDraft.retention_days" :disabled="busy || !scheduleDraft.auto_cleanup"
+              @change="!scheduleDraft.retention_days && (scheduleDraft.auto_cleanup = false)">
+              <option :value="0">永久保留</option>
+              <option v-for="days in [7, 30, 90]" :key="days" :value="days">{{ days }} 天</option>
+            </select>
+          </label>
+          <p>从首次发现缺失起计时，到期后在下一次成功扫描时清理。目录为空、离线或扫描失败时保留索引。清理不删除文件、收藏、书签或阅读进度。</p>
+        </template>
         <div class="schedule-buttons">
           <button class="primary" :disabled="busy">保存设置</button
           ><button type="button" :disabled="busy" @click="scheduleDraft = null">
@@ -333,6 +377,10 @@ act(load);
           </button>
         </div>
       </form>
+      <div v-if="admin.isAdmin && r.missing > 0" class="action-row mt-3">
+        <button type="button" :disabled="busy || ['running','queued'].includes(r.status)"
+          @click="confirmCleanup(r)">复核并清理缺失记录（{{ r.missing }}）</button>
+      </div>
     </div>
     <div v-if="active === r.id && r.status !== 'running'" class="mt-6">
       <label v-if="mode !== 'series'" class="flex items-center gap-2"
@@ -410,7 +458,7 @@ act(load);
             {{
               s.format === "EPUB" ? s.parts + " 个书脊条目" : s.pages + " 页"
             }}
-            {{ s.missing ? " · 缺失" : "" }} {{ s.issue }}
+            <span v-if="s.missing"> · 缺失于 {{ scheduleTime(s.missing_since) }}</span> {{ s.issue }}
           </p>
         </article>
       </div>

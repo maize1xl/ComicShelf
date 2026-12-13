@@ -30,6 +30,9 @@ func openAPISpec(routes gin.RoutesInfo) map[string]any {
 				parts[i] = "{" + name + "}"
 			}
 		}
+		if kind := mediaKinds[path]; kind != "" && r.Method == "GET" {
+			params = append(params, map[string]any{"name": "cs_static", "in": "query", "description": "资源类型提示，响应头 X-ComicShelf-Resource 以实际路由为准。受限资源禁止 CDN 共享缓存。", "schema": map[string]any{"type": "string", "enum": []string{kind}}})
+		}
 		queries := []string{}
 		switch path {
 		case "/opds":

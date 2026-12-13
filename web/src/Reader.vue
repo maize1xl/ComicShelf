@@ -21,6 +21,7 @@ import {
   Pause,
 } from "lucide-vue-next";
 import { ApiError, request, useAdmin } from "./store";
+import BookText from "./BookText.vue";
 const props = defineProps<{
   bookId: string;
   sourceId?: string;
@@ -90,6 +91,7 @@ type Progress = {
 };
 type Neighbor = { id: string; number: string; kind: string };
 type Manifest = {
+  page_ticket?: string;
   id: string;
   title: string;
   number: string;
@@ -148,6 +150,24 @@ const visible = new Set<HTMLElement>();
 const isEPUB = computed(() => manifest.value?.source.format === "EPUB");
 const total = computed(() => manifest.value?.source.total || 1);
 const continuous = computed(() => mode.value === "continuous" && !isEPUB.value);
+const nextPreview = ref("");
+watch(() => page.value >= total.value - 2 ? manifest.value?.next?.id : undefined, (id, _, cleanup) => {
+  nextPreview.value = "";
+  const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (!id || net?.saveData || net?.effectiveType?.includes("2g")) return;
+  let active = true;
+  const timer = window.setTimeout(async () => {
+    if (document.hidden) return;
+    try {
+      const book = await request<Manifest>(`books/${id}/reader`);
+      const s = book.source;
+      if (!active || !s || s.missing || s.issue || s.format === "EPUB") return;
+      const n = Math.max(1, Math.min(s.total, book.progress?.page || 1));
+      nextPreview.value = imageURL(book, n, 0);
+    } catch { /* Optional preview must never interrupt reading. */ }
+  }, 700);
+  cleanup(() => { active = false; clearTimeout(timer); });
+});
 const pageNumbers = computed(() =>
   Array.from({ length: total.value }, (_, i) => i + 1),
 );
@@ -164,13 +184,29 @@ const allLoaded = computed(() =>
     ? !chapterBusy.value && !chapterError.value
     : spread.value.every((n) => loaded.value[n]),
 );
+function imageURL(book: Manifest, n: number, retry: number) {
+  const s = book.source;
+  const url = `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=${retry}`;
+  const ticket = book.page_ticket;
+  if (!ticket || new URLSearchParams(location.search).get('cdn') === 'off') return url;
+  return `${url}&cs_ticket=${encodeURIComponent(ticket)}`;
+}
 function pageURL(n: number) {
-  const s = manifest.value!.source;
-  return `/api/v1/sources/${s.id}/pages/${n}?v=${s.media_version}&retry=${retryKey.value}`;
+  return imageURL(manifest.value!, n, retryKey.value);
+}
+function pageFailed(n: number, event: Event) {
+  const img = event.target as HTMLImageElement;
+  const url = new URL(img.src);
+  if (url.searchParams.has('cs_ticket')) {
+    url.searchParams.delete('cs_ticket');
+    img.src = url.href;
+    return;
+  }
+  imageErrors.value[n] = true;
 }
 function epubURL(n: number) {
   const s = manifest.value!.source;
-  return `/api/v1/sources/${s.id}/parts/${page.value}/images/${n}?v=${s.media_version}&retry=${retryKey.value}`;
+  return `/api/v1/sources/${s.id}/parts/${page.value}/images/${n}?cs_static=epub-image&v=${s.media_version}&retry=${retryKey.value}`;
 }
 function handle(e: unknown) {
   if (e instanceof ApiError && e.status === 401) {
@@ -655,6 +691,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="settings" class="reader-panel">
         <h2>阅读设置</h2>
+        <BookText v-if="manifest && !isEPUB" :key="manifest.source.id" :id="manifest.source.id" :version="manifest.source.media_version" :page="page" @jump="go" />
         <button :disabled="personalBusy" @click="saveDefaults">
           将当前设置作为默认
         </button>
@@ -813,7 +850,7 @@ onBeforeUnmount(() => {
               :alt="`第 ${n} 页`"
               decoding="async"
               @load="imageLoaded(n, $event)"
-              @error="imageErrors[n] = true"
+              @error="pageFailed(n, $event)"
             />
             <div v-else class="sheet-placeholder">
               <span>第 {{ n }} 页</span
@@ -844,7 +881,7 @@ onBeforeUnmount(() => {
               :alt="`第 ${n} 页`"
               decoding="async"
               @load="imageLoaded(n, $event)"
-              @error="imageErrors[n] = true"
+              @error="pageFailed(n, $event)"
             />
             <div v-if="!loaded[n] || imageErrors[n]" class="image-status">
               <span>{{
@@ -864,6 +901,7 @@ onBeforeUnmount(() => {
         alt=""
         aria-hidden="true"
       />
+      <img v-if="nextPreview" :src="nextPreview" fetchpriority="low" class="reader-preload" alt="" aria-hidden="true" />
       <div class="reader-bottom" v-show="chrome">
         <div class="reader-position">
           <button :disabled="page === 1" @click="step(-1)" aria-label="上一页">

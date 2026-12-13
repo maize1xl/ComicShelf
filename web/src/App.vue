@@ -15,7 +15,8 @@ function followHash() {
   const allowed = [
     "shelf",
     "search",
-    "downloads",
+    "notices",
+    ...(admin.ptEnabled ? ["downloads"] : []),
     "personal",
     "account",
     ...(admin.canManage ? ["management", "libraries", "tasks"] : []),
@@ -24,7 +25,7 @@ function followHash() {
           "settings", "ai", "classification",
           "history",
           "integrations",
-          "pt",
+          ...(admin.ptEnabled ? ["pt"] : []),
           "users",
           "sso",
           "security",
@@ -78,6 +79,7 @@ function toggleTheme() {
 }
 import AppShell from "./AppShell.vue";
 import BackgroundSettings from "./BackgroundSettings.vue";
+import CDNSettings from "./CDNSettings.vue";
 import defaultBackground from "./character.webp";
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
@@ -162,6 +164,14 @@ async function auth() {
   key.value = password.value = "";
   await admin.load();
 }
+async function togglePT(enabled: boolean) {
+  if (!admin.isAdmin) return;
+  const config = await request<{ enabled: boolean; revision: number }>("pt/settings");
+  if (config.enabled !== enabled) {
+    await request("pt/settings", "PUT", { ...config, enabled });
+  }
+  admin.ptEnabled = enabled;
+}
 async function save() {
   admin.saved = await request<Settings>("settings", "PUT", draft.value);
   notice.value = "已保存到数据库";
@@ -204,7 +214,7 @@ run(() => admin.load()).then(() => {
       :class="{ 'custom-background': admin.background.custom }"
       aria-hidden="true"
       :style="{
-        backgroundImage: `url('${admin.background.custom ? '/api/v1/appearance/background/image?v=' + admin.background.revision : defaultBackground}')`,
+        backgroundImage: `url('${admin.background.custom ? '/api/v1/appearance/background/image?cs_static=background&v=' + admin.background.revision : defaultBackground}')`,
         opacity:
           (admin.backgroundPreviewOpacity ?? admin.background.opacity) / 100,
       }"
@@ -235,7 +245,7 @@ run(() => admin.load()).then(() => {
       >
         <span class="max-w-32 truncate">{{ admin.name }}</span
         ><LogOut :size="16" />退出</button
-      ><small v-else>v0.14.0</small>
+      ><small v-else>v0.15.0</small>
     </header>
     <div
       id="main-content"
@@ -294,7 +304,6 @@ run(() => admin.load()).then(() => {
           >
             使用单点登录
           </button>
-          <p v-if="!setup"><a href="/?local=1">本地账号登录入口</a></p>
         </form>
       </main>
       <Account v-else-if="admin.page === 'account'" />
@@ -302,7 +311,8 @@ run(() => admin.load()).then(() => {
       <Shelf v-else-if="admin.page === 'shelf'" />
       <GlobalSearch v-else-if="admin.page === 'search'" />
       <AISettings v-else-if="admin.page === 'ai' && admin.isAdmin" />
-      <DownloadCenter v-else-if="admin.page === 'downloads'" />
+      <DownloadCenter v-else-if="admin.page === 'notices'" inbox />
+      <DownloadCenter v-else-if="admin.page === 'downloads' && admin.ptEnabled" />
       <ClassificationRules v-else-if="admin.page === 'classification' && admin.isAdmin" />
       <main
         v-else-if="draft && admin.canManage"
@@ -333,7 +343,7 @@ run(() => admin.load()).then(() => {
           <Integrations
             v-else-if="admin.page === 'integrations' && admin.isAdmin"
           />
-          <PT v-else-if="admin.page === 'pt' && admin.isAdmin" />
+          <PT v-else-if="admin.page === 'pt' && admin.isAdmin && admin.ptEnabled" />
           <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
           <SecurityEvents
             v-else-if="admin.page === 'security' && admin.isAdmin"
@@ -346,6 +356,20 @@ run(() => admin.load()).then(() => {
             ><h1>系统设置</h1>
             <p>设置管理中心的站点名称和外观。</p>
             <BackgroundSettings />
+            <CDNSettings v-if="admin.isAdmin" />
+            <div v-if="admin.isAdmin" class="my-6 flex items-center justify-between gap-4">
+              <div>
+                PT 与订阅
+                <p>切换后立即生效。关闭时隐藏相关入口，保留配置和历史，不影响外部做种。</p>
+              </div>
+              <SwitchRoot
+                class="switch shrink-0"
+                aria-label="启用 PT 与订阅"
+                :disabled="busy"
+                :model-value="admin.ptEnabled"
+                @update:model-value="(value) => run(() => togglePT(value))"
+              ><SwitchThumb class="thumb" /></SwitchRoot>
+            </div>
             <form @submit.prevent="run(save)">
               <label
                 >站点名称<input
@@ -424,7 +448,7 @@ run(() => admin.load()).then(() => {
               </div>
             </form>
             <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-              <ShieldCheck :size="17" />源文件只读 · v0.14.0 · 配置版本
+              <ShieldCheck :size="17" />源文件只读 · v0.15.0 · 配置版本
               {{ admin.saved.revision }}
             </p></template
           >
