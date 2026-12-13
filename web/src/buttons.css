@@ -1,0 +1,186 @@
+/* Shared actions, including dialogs teleported outside #app. */
+:root {
+  --action-height: 40px;
+  --action-radius: 9px;
+  --action-fill: light-dark(#485ed1, #485bcc);
+  --action-hover: light-dark(#394db7, #5064d9);
+  --action-ink: light-dark(#36435e, #e5e9ff);
+  --action-line: light-dark(#d3daea, #515677);
+  --action-soft: light-dark(#eef2ff, #353958);
+  --action-accent: light-dark(#394fc1, #bfccff);
+}
+@media (max-width: 900px), (pointer: coarse) {
+  :root {
+    --action-height: 44px;
+  }
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Cards, navigation, switches and reading controls own their geometry. */
+:is(#app .app-content, #app .auth, body > dialog)
+  button:not(
+    :where(
+      .switch,
+      [role="switch"],
+      .book-card,
+      .avatar-preview,
+      .activity-day,
+      .personal-title,
+      .picker,
+      .entry,
+      .pt-open,
+      .pt-rail > button,
+      .browse-bar button,
+      .personal-tabs button,
+      .account-nav button,
+      .reader-top button,
+      .reader-bottom button,
+      .show-controls
+    )
+  ) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  gap: 7px;
+  min-height: var(--action-height);
+  max-width: 100%;
+  padding: 8px 15px;
+  border: 1px solid var(--action-line);
+  border-radius: var(--action-radius);
+  background: var(--card);
+  color: var(--action-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  text-wrap: pretty;
+  box-shadow: none;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+
+  & > svg {
+    flex: none;
+  }
+  &:is(.selected, [aria-pressed="true"]) {
+    background: var(--action-soft);
+    color: var(--action-accent);
+    border-color: currentColor;
+  }
+  &.primary {
+    background: var(--action-fill);
+    border-color: transparent;
+    color: white;
+  }
+  &:is(.danger, .record-delete) {
+    color: light-dark(#af263b, #ffb0bc);
+    background: light-dark(#fff5f6, #402636);
+    border-color: light-dark(#f3c3cb, #814557);
+  }
+  @media (hover: hover) {
+    &:enabled:hover {
+      color: var(--action-accent);
+      background: var(--action-soft);
+      border-color: currentColor;
+    }
+    &.primary:enabled:hover {
+      color: white;
+      background: var(--action-hover);
+      border-color: transparent;
+    }
+    &:is(.danger, .record-delete):enabled:hover {
+      color: white;
+      background: #b52640;
+      border-color: transparent;
+    }
+  }
+  &:enabled:active {
+    box-shadow: inset 0 0 0 100px #1623471a;
+  }
+  &:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+#app
+  :is(.auth, .profile-edit, .volume-row, .password-edit, .account-nav)
+  button,
+#app .app-content button.volume-read-button {
+  min-height: max(44px, var(--action-height));
+}
+#app .app-content fieldset button[aria-pressed] {
+  flex-direction: column;
+  padding: 12px 4px;
+}
+#app .app-content fieldset button[aria-pressed] svg {
+  margin: 0;
+}
+#app .app-content .user-list article > button {
+  flex: none;
+}
+#app
+  .app-content
+  :is(
+    .actions,
+    .personal-actions,
+    .batch-actions,
+    .pagination,
+    .management-actions,
+    .pt-actions,
+    .integration-actions,
+    .token-actions,
+    .background-actions,
+    .schedule-buttons,
+    .volume-actions
+  ) {
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+#app
+  .app-content
+  :is(.personal-tabs, .account-nav, .browse-bar, .reader-top, .reader-bottom)
+  button {
+  border-radius: var(--action-radius);
+}
+#app
+  .app-content
+  :is(.personal-tabs, .account-nav, .browse-bar)
+  button:is(.selected, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--action-soft);
+  color: var(--action-accent);
+}
+#app :is(.reader-top, .reader-bottom) button {
+  min-height: var(--action-height);
+  min-width: var(--action-height);
+  color: var(--action-ink);
+}
+#app :is(.reader-top, .reader-bottom, .app-topbar) button:enabled:hover {
+  background: var(--action-soft);
+  color: var(--action-accent);
+}
+#app .app-content :is(.pt-heading, .pt-rail > div) > button,
+#app .app-content button[aria-label="刷新"],
+#app .app-content button[aria-label="关闭编辑"],
+:is(#app, body) > dialog button[aria-label] {
+  width: var(--action-height);
+  padding: 0;
+  flex: none;
+}
+#app button:focus-visible,
+body > dialog button:focus-visible {
+  outline: 2px solid var(--action-accent);
+  outline-offset: 2px;
+}

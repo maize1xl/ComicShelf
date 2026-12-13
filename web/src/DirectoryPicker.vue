@@ -137,7 +137,7 @@ function select() {
           </p></template
         >
       </div>
-      <footer class="flex items-center justify-end gap-5">
+      <footer class="action-row justify-end">
         <button type="button" @click="dialog?.close()">取消</button
         ><button
           type="button"

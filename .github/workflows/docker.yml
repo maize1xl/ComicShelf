@@ -164,7 +164,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           VERSION: ${{ needs.image.outputs.version }}
-          IMAGE: ${{ needs.image.outputs.image }}
+          IMAGE: ${{ inputs.namespace }}/comicshelf
           DIGEST: ${{ needs.image.outputs.digest }}
         with:
           script: |

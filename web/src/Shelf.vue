@@ -2,12 +2,12 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   BookOpen,
-  LibraryBig,
-  Search,
+  SlidersHorizontal,
+  Clock3,
   LayoutGrid,
   List,
   Shuffle,
-  Settings,
+  ArrowDownAZ,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +18,7 @@ import { request, useAdmin, ApiError } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Reader from "./Reader.vue";
 import SeriesPersonal from "./SeriesPersonal.vue";
+import SeriesMetadata from "./SeriesMetadata.vue";
 const readerBookmark = ref("");
 const readerID = ref(""),
   readerSource = ref("");
@@ -85,7 +86,7 @@ const root = ref(""),
   sort = ref("added"),
   seed = ref(String(Math.random()));
 const mode = ref("grid"),
-  coverSize = ref(180),
+  coverSize = ref(170),
   busy = ref(false),
   error = ref(""),
   notice = ref(""),
@@ -119,15 +120,18 @@ const volumes = computed(
       (v, i, a) => a.findIndex((x) => x.id === v.id) === i,
     ) || [],
 );
-const caption = computed(
+const filtersOpen = ref(false);
+const filterCount = computed(
   () =>
-    ({
-      added: "最近加入的故事",
-      updated: "书架的新动态",
-      random: "今天，邂逅哪一本？",
-      title: "全部漫画",
-    })[sort.value],
+    [q, author, tag, status, format].filter((field) => field.value.trim())
+      .length,
 );
+const shelfOrders = [
+  { key: "added", label: "最近添加", icon: BookOpen },
+  { key: "updated", label: "最近更新", icon: Clock3 },
+  { key: "title", label: "按名称", icon: ArrowDownAZ },
+  { key: "random", label: "随机推荐", icon: Shuffle },
+];
 function handle(e: unknown) {
   if (e instanceof ApiError && e.status === 401) {
     admin.$reset();
@@ -360,63 +364,7 @@ onUnmounted(() => {
     :source-id="readerSource"
     @close="closeReader"
   />
-  <main v-else class="panel shelf-shell">
-    <aside>
-      <small class="chapter">MY MANGA BOOKSHOP</small>
-      <nav class="shelf-nav">
-        <button
-          :class="{ selected: !detail && sort === 'added' }"
-          @click="
-            back();
-            chooseSort('added');
-          "
-        >
-          <BookOpen :size="18" />最近添加
-        </button>
-        <button
-          :class="{ selected: !detail && sort === 'updated' }"
-          @click="
-            back();
-            chooseSort('updated');
-          "
-        >
-          <LibraryBig :size="18" />最近更新
-        </button>
-        <button
-          :class="{ selected: !detail && sort === 'title' }"
-          @click="
-            back();
-            chooseSort('title');
-          "
-        >
-          <LayoutGrid :size="18" />全部漫画
-        </button>
-        <button
-          :class="{ selected: !detail && sort === 'random' }"
-          @click="
-            back();
-            chooseSort('random');
-          "
-        >
-          <Shuffle :size="18" />随机推荐
-        </button>
-      </nav>
-      <label class="library-label"
-        >资源库<select v-model="root" @change="detail && back()">
-          <option value="">所有资源库</option>
-          <option v-for="r in roots" :value="r.id" :key="r.id">
-            {{ r.name }}
-          </option>
-        </select></label
-      >
-      <button
-        v-if="admin.canManage"
-        class="manage-link"
-        @click="admin.page = 'management'"
-      >
-        <Settings :size="17" />管理中心
-      </button>
-    </aside>
+  <main v-else class="panel shelf-shell" :class="{ 'shelf-browser': !detail }">
     <div class="shelf-main">
       <p v-if="error" role="alert" class="shelf-alert">
         {{ error }}
@@ -461,8 +409,11 @@ onUnmounted(() => {
               detail.translation_note
             }}</small>
             <p>
-              {{ detail.author || "作者待补充" }} ·
-              {{ detail.status || "状态未标注" }}
+              {{
+                [detail.author?.trim(), detail.status || "状态未标注"]
+                  .filter(Boolean)
+                  .join(" · ")
+              }}
             </p>
             <p v-if="detail.aliases.length">
               又名：{{ detail.aliases.join(" / ") }}
@@ -482,6 +433,11 @@ onUnmounted(() => {
             >
             <p>选择下方卷册即可开始阅读，已有进度会自动恢复。</p>
             <SeriesPersonal :key="detail.id" :series-id="detail.id" />
+            <SeriesMetadata
+              :key="'metadata-' + detail.id"
+              :series-id="detail.id"
+              :volumes="detail.volumes"
+            />
           </div>
         </div>
         <form v-if="edit" class="work-editor" @submit.prevent="save">
@@ -685,24 +641,81 @@ onUnmounted(() => {
         </section>
       </template>
       <template v-else>
-        <div class="shelf-intro">
-          <span class="chapter">YOUR NEXT CHAPTER</span>
-          <h1>{{ caption }}</h1>
-          <p>让喜欢的故事，有一个自己的位置。</p>
+        <div class="browse-bar">
+          <div class="browse-heading">
+            <h1>{{ root ? "当前资源库" : "全部漫画" }}</h1>
+            <span aria-live="polite">{{
+              busy ? "加载中" : `${total.toLocaleString()} 部`
+            }}</span>
+          </div>
+          <div class="order-options" role="group" aria-label="作品排序">
+            <button
+              v-for="item in shelfOrders"
+              :key="item.key"
+              :aria-pressed="sort === item.key"
+              @click="chooseSort(item.key)"
+              :title="item.key === 'random' ? '再随机一次' : item.label"
+            >
+              <component :is="item.icon" :size="16" />{{ item.label }}
+            </button>
+          </div>
+          <div class="browse-actions">
+            <select v-model="root" aria-label="选择资源库">
+              <option value="">所有资源库</option>
+              <option v-for="r in roots" :key="r.id" :value="r.id">
+                {{ r.name }}
+              </option>
+            </select>
+            <button
+              class="filter-toggle"
+              :aria-expanded="filtersOpen"
+              aria-controls="shelf-filters"
+              @click="filtersOpen = !filtersOpen"
+            >
+              <SlidersHorizontal :size="16" />筛选{{ filterCount || "" }}
+            </button>
+            <label v-if="mode === 'grid'" class="size-control"
+              >封面<input
+                v-model.number="coverSize"
+                type="range"
+                min="130"
+                max="240"
+                step="10"
+                aria-label="封面宽度"
+            /></label>
+            <div class="view-switch" role="group" aria-label="书架视图">
+              <button
+                :aria-pressed="mode === 'grid'"
+                @click="mode = 'grid'"
+                aria-label="网格视图"
+                title="网格视图"
+              >
+                <LayoutGrid :size="18" />
+              </button>
+              <button
+                :aria-pressed="mode === 'list'"
+                @click="mode = 'list'"
+                aria-label="列表视图"
+                title="列表视图"
+              >
+                <List :size="18" />
+              </button>
+            </div>
+          </div>
         </div>
-        <div class="shelf-search">
-          <Search :size="19" /><input
-            v-model="q"
-            placeholder="搜索书名、别名、作者或标签"
-            aria-label="搜索漫画"
-          />
-        </div>
-        <details class="filter-panel">
-          <summary>
-            组合筛选
-            <small v-if="author || tag || status || format">· 已启用</small>
-          </summary>
+        <div
+          v-show="filtersOpen"
+          id="shelf-filters"
+          class="filter-panel"
+          @keydown.esc="filtersOpen = false"
+        >
           <div class="edit-grid">
+            <label
+              >书架内查找<input
+                v-model="q"
+                type="search"
+                placeholder="书名、别名、作者或标签"
+            /></label>
             <label>作者<input v-model="author" placeholder="作者名" /></label
             ><label>标签<input v-model="tag" placeholder="完整标签名" /></label
             ><label
@@ -727,43 +740,9 @@ onUnmounted(() => {
               >状态<input v-model="status" placeholder="例如：已完结"
             /></label>
           </div>
-          <button @click="reset">清除筛选</button>
-        </details>
-        <div class="shelf-toolbar">
-          <small>{{ total }} 部作品 <span v-if="busy">· 加载中…</span></small>
-          <div class="display-options">
-            <select
-              v-model="sort"
-              @change="
-                page = 1;
-                load();
-              "
-              aria-label="排序"
-            >
-              <option value="added">最近添加</option>
-              <option value="updated">最近更新</option>
-              <option value="title">作品名称</option>
-              <option value="random">随机推荐</option></select
-            ><label v-if="mode === 'grid'" class="size-control"
-              >封面<input
-                type="range"
-                min="130"
-                max="240"
-                step="10"
-                v-model.number="coverSize" /></label
-            ><button
-              :class="{ selected: mode === 'grid' }"
-              @click="mode = 'grid'"
-              aria-label="网格视图"
-            >
-              <LayoutGrid :size="18" /></button
-            ><button
-              :class="{ selected: mode === 'list' }"
-              @click="mode = 'list'"
-              aria-label="列表视图"
-            >
-              <List :size="18" />
-            </button>
+          <div class="filter-buttons">
+            <button @click="reset">清除筛选</button
+            ><button class="primary" @click="filtersOpen = false">收起</button>
           </div>
         </div>
         <div
@@ -805,7 +784,7 @@ onUnmounted(() => {
               >
                 {{ w.title }}
               </p>
-              <p>{{ w.author || "作者待补充" }}</p>
+              <p v-if="w.author?.trim()">{{ w.author.trim() }}</p>
               <small v-if="mode === 'list'"
                 >{{ w.status || "状态未标注" }} ·
                 {{ w.pages.toLocaleString() }} 页 ·
@@ -862,56 +841,217 @@ onUnmounted(() => {
   </main>
 </template>
 <style scoped>
-.shelf-shell {
-  display: grid;
-  width: min(94%, 1560px);
-  grid-template-columns: 210px minmax(0, 1fr);
-  gap: 30px;
-  margin-top: 30px;
+.panel.shelf-shell.shelf-browser {
+  max-width: none;
+  margin: 0;
+  container-type: inline-size;
 }
-.shelf-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.shelf-nav button,
-.manage-link,
 .shelf-toolbar button,
-.display-options,
-.pagination button {
+.pagination button,
+.browse-bar,
+.browse-heading,
+.order-options,
+.browse-actions,
+.view-switch,
+.browse-bar button,
+.filter-buttons {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.library-label {
-  margin-top: 24px;
-  font-size: 13px;
-}
-.manage-link {
-  margin-top: 24px;
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-  width: 100%;
-}
-.shelf-intro {
-  padding: 10px 0 20px;
-}
-.shelf-intro h1 {
-  font-size: clamp(26px, 3vw, 38px);
-}
-.shelf-search {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--card);
+.browse-bar,
+.filter-panel {
+  padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  padding: 4px 16px;
+  background: color-mix(in srgb, var(--card) 95%, transparent);
+  margin: 0 0 16px;
 }
-.shelf-search input {
-  border: 0;
-  box-shadow: none;
-  background: transparent;
+.browse-bar {
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.browse-heading h1 {
+  font-size: 21px;
+  line-height: 1.35;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 700;
+}
+.browse-heading span {
+  background: color-mix(in srgb, var(--brand) 10%, var(--card));
+  color: var(--brand);
+  border-radius: 20px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.browse-actions {
+  margin-left: auto;
+  min-width: 0;
+  gap: 10px;
+}
+.browse-bar button {
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  color: var(--muted);
+  font-weight: 550;
+  height: 38px;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.browse-bar button:hover,
+.browse-bar button[aria-expanded="true"] {
+  color: var(--brand);
+  background: var(--tint);
+}
+.order-options {
+  gap: 2px;
+}
+.order-options button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
+  color: var(--brand);
+  font-weight: 650;
+}
+.browse-actions select {
+  width: clamp(130px, 11vw, 175px);
+  margin: 0;
+  text-overflow: ellipsis;
+}
+.filter-toggle {
+  border: 1px solid var(--line);
+}
+.view-switch {
+  gap: 2px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 2px;
+}
+.view-switch button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.view-switch button[aria-pressed="true"] {
+  color: var(--brand);
+  background: var(--card);
+  box-shadow: 0 1px 4px #1019421c;
+}
+.filter-panel .edit-grid {
+  grid-template-columns: 1.5fr repeat(4, minmax(0, 1fr));
+  margin: 4px 0 12px;
+  gap: 12px;
+}
+.filter-panel label {
+  font-size: 13px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.filter-panel .edit-grid label :is(input, select) {
+  margin: 0;
+  align-self: start;
+}
+.filter-buttons {
+  justify-content: flex-end;
+}
+.filter-buttons button {
+  padding: 6px 14px;
+}
+@container (max-width:1180px) {
+  .browse-bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 10px;
+  }
+  .order-options {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .browse-heading h1 {
+    font-size: 19px;
+  }
+}
+@container (max-width:760px) {
+  .filter-panel .edit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-panel label:first-child {
+    grid-column: 1/-1;
+  }
+  .browse-bar .size-control {
+    display: none;
+  }
+  .browse-heading h1 {
+    font-size: 17px;
+  }
+  .browse-bar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .order-options button {
+    padding: 0 7px;
+    flex: 1;
+  }
+  .browse-actions {
+    gap: 6px;
+  }
+}
+@container (max-width:560px) {
+  .browse-bar {
+    display: flex;
+    gap: 6px;
+  }
+  .browse-heading {
+    width: 100%;
+    padding: 2px 5px;
+  }
+  .order-options {
+    width: 100%;
+  }
+  .order-options button {
+    padding: 0 2px;
+    font-size: 13px;
+  }
+  .order-options svg {
+    display: none;
+  }
+  .browse-actions {
+    width: 100%;
+  }
+  .browse-actions select {
+    flex: 1;
+    width: 0;
+  }
+  .browse-bar button {
+    height: 42px;
+  }
+  .browse-bar .view-switch button {
+    width: 40px;
+  }
+  .book-grid:not(.book-list) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 12px;
+  }
+}
+@container (min-width:450px) and (max-width:760px) {
+  .book-grid:not(.book-list) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+}
+@container (max-width:365px) {
+  .filter-panel .edit-grid {
+    grid-template-columns: 1fr;
+  }
+  .order-options button {
+    font-size: 12px;
+  }
 }
 .shelf-toolbar {
   display: flex;
@@ -920,9 +1060,6 @@ onUnmounted(() => {
   gap: 12px;
   flex-wrap: wrap;
   margin: 24px 0;
-}
-.display-options {
-  flex-wrap: wrap;
 }
 .size-control {
   display: flex;
@@ -940,15 +1077,58 @@ onUnmounted(() => {
     auto-fill,
     minmax(min(100%, var(--cover-size)), 1fr)
   );
-  gap: 28px 20px;
+  gap: 20px 16px;
 }
 .book-card {
   text-align: left;
-  border: 0;
+  color: var(--ink);
   padding: 0;
-  background: none;
   min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  box-shadow:
+    0 2px 6px #16215c09,
+    0 0 0 1px var(--line);
+}
+.book-grid:not(.book-list) .card-cover {
+  width: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+.book-list .book-card {
+  gap: 16px;
+  flex-direction: row;
+  align-items: center;
+  padding: 10px;
+}
+.book-card:hover {
+  box-shadow:
+    0 4px 15px #16215c19,
+    0 0 0 1px var(--brand);
+}
+.book-card .card-copy {
+  min-width: 0;
+  width: 100%;
+  padding: 10px 11px 12px;
+  overflow-wrap: anywhere;
+}
+.book-card .card-copy strong {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.book-card .card-copy p {
   display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.book-card .book-count {
+  background: #101628c9;
+  color: white;
+  font-size: 12px;
+  font-weight: 500;
 }
 .card-cover {
   position: relative;
@@ -957,10 +1137,6 @@ onUnmounted(() => {
   border-radius: 12px;
   background: var(--tint);
   box-shadow: 3px 6px 0 var(--line);
-  transition: transform 0.2s;
-}
-.book-card:hover .card-cover {
-  transform: translateY(-5px);
 }
 .card-cover img,
 .detail-cover img {
@@ -1025,9 +1201,7 @@ onUnmounted(() => {
   color: var(--muted);
 }
 .filter-panel {
-  margin: 12px 0;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
+  margin-top: -6px;
 }
 summary {
   cursor: pointer;
@@ -1049,9 +1223,6 @@ textarea {
   font: inherit;
   min-width: 0;
 }
-.display-options select {
-  width: auto;
-}
 .pagination {
   display: flex;
   justify-content: center;
@@ -1063,12 +1234,6 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-.book-list .book-card {
-  display: flex;
-  gap: 22px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 18px;
 }
 .book-list .card-cover {
   width: 90px;
@@ -1219,34 +1384,11 @@ h2 {
   }
 }
 @media (max-width: 760px) {
-  .shelf-shell {
-    grid-template-columns: 1fr;
-    gap: 20px;
+  .book-list .book-card {
+    gap: 12px;
   }
-  .shelf-shell > aside {
-    grid-area: 1/1;
-  }
-  .shelf-shell > .shelf-main {
-    grid-area: 3/1;
-  }
-  .shelf-shell::after {
-    grid-area: 2/1;
-    height: 160px;
-    aspect-ratio: auto;
-    background-position: right bottom;
-    opacity: 0.65;
-  }
-  .shelf-nav {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-  .library-label,
-  .manage-link {
-    margin-top: 14px;
-  }
-  .book-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 14px;
+  .book-card .card-copy strong {
+    font-size: 14px;
   }
   .work-hero {
     grid-template-columns: 120px minmax(0, 1fr);
@@ -1266,9 +1408,6 @@ h2 {
   }
   .work-description {
     margin: 12px 0;
-  }
-  .display-options {
-    gap: 5px;
   }
 }
 </style>

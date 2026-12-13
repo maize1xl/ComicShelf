@@ -301,14 +301,18 @@ onUnmounted(() => {
       </p>
       <div class="management-actions">
         <button :disabled="busy" @click="run(loadCache)">刷新缓存统计</button>
-        <button :disabled="busy" @click="clearConfirm = true">
+        <button class="danger" :disabled="busy" @click="clearConfirm = true">
           清理图片缓存
         </button>
       </div>
       <div v-if="clearConfirm" role="alert">
         <p>清理后首次打开图片需要重新生成，漫画源文件和阅读进度不受影响。</p>
-        <button :disabled="busy" @click="run(clearCache)">确认清理</button>
-        <button :disabled="busy" @click="clearConfirm = false">取消</button>
+        <div class="action-row">
+          <button class="danger" :disabled="busy" @click="run(clearCache)">
+            确认清理
+          </button>
+          <button :disabled="busy" @click="clearConfirm = false">取消</button>
+        </div>
       </div>
     </section>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -327,8 +331,9 @@ onUnmounted(() => {
           ]"
           :key="name"
         >
-          <small>{{ name }}</small
-          ><strong>{{ Number(n).toLocaleString() }}</strong>
+          <small>{{ name }}</small><strong>{{
+            Number(n).toLocaleString()
+          }}</strong>
         </div>
       </div>
       <section v-for="r in roots" :key="r.id" class="root-summary">
@@ -406,8 +411,8 @@ onUnmounted(() => {
       </p>
       <article v-for="t in tasks" :key="t.id" class="task-card">
         <div class="management-heading">
-          <strong>{{ t.name }}</strong
-          ><span :class="['task-state', 'state-' + t.state]"
+          <strong>{{ t.name }}</strong><span
+            :class="['task-state', 'state-' + t.state]"
             >{{ labels[t.state]
             }}{{
               t.cancel_requested && t.state === "running" ? " · 正在取消" : ""
@@ -432,6 +437,7 @@ onUnmounted(() => {
         <div class="management-actions">
           <button
             v-if="['queued', 'running'].includes(t.state)"
+            class="danger"
             :disabled="busy || t.cancel_requested"
             @click="run(() => action(t, 'cancel'))"
           >
@@ -524,22 +530,6 @@ onUnmounted(() => {
 <style scoped>
 .management {
   min-width: 0;
-}
-.management button {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 14px;
-  background: var(--card);
-  color: var(--ink);
-  font-weight: 600;
-}
-.management button.selected {
-  background: var(--tint);
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.management button:hover:not(:disabled) {
-  border-color: var(--accent);
 }
 .management select {
   background: var(--bg);

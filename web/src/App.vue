@@ -14,12 +14,14 @@ function followHash() {
         : "shelf";
   const allowed = [
     "shelf",
+    "search",
+    "downloads",
     "personal",
     "account",
     ...(admin.canManage ? ["management", "libraries", "tasks"] : []),
     ...(admin.isAdmin
       ? [
-          "settings",
+          "settings", "ai", "classification",
           "history",
           "integrations",
           "pt",
@@ -38,11 +40,15 @@ onMounted(() => window.addEventListener("hashchange", followHash));
 onBeforeUnmount(() => window.removeEventListener("hashchange", followHash));
 import Libraries from "./Libraries.vue";
 import Shelf from "./Shelf.vue";
+import GlobalSearch from "./GlobalSearch.vue";
 import Personal from "./Personal.vue";
 import Account from "./Account.vue";
 import Management from "./Management.vue";
 import Integrations from "./Integrations.vue";
 import PT from "./PT.vue";
+import AISettings from "./AISettings.vue";
+import DownloadCenter from "./DownloadCenter.vue";
+import ClassificationRules from "./ClassificationRules.vue";
 import Users from "./Users.vue";
 import SSO from "./SSO.vue";
 import SecurityEvents from "./SecurityEvents.vue";
@@ -229,7 +235,7 @@ run(() => admin.load()).then(() => {
       >
         <span class="max-w-32 truncate">{{ admin.name }}</span
         ><LogOut :size="16" />退出</button
-      ><small v-else>v0.13.0</small>
+      ><small v-else>v0.14.0</small>
     </header>
     <div
       id="main-content"
@@ -294,6 +300,10 @@ run(() => admin.load()).then(() => {
       <Account v-else-if="admin.page === 'account'" />
       <Personal v-else-if="admin.page === 'personal'" />
       <Shelf v-else-if="admin.page === 'shelf'" />
+      <GlobalSearch v-else-if="admin.page === 'search'" />
+      <AISettings v-else-if="admin.page === 'ai' && admin.isAdmin" />
+      <DownloadCenter v-else-if="admin.page === 'downloads'" />
+      <ClassificationRules v-else-if="admin.page === 'classification' && admin.isAdmin" />
       <main
         v-else-if="draft && admin.canManage"
         class="panel"
@@ -414,7 +424,7 @@ run(() => admin.load()).then(() => {
               </div>
             </form>
             <p v-if="draft.show_status" class="flex gap-2 items-center mt-4">
-              <ShieldCheck :size="17" />源文件只读 · v0.13.0 · 配置版本
+              <ShieldCheck :size="17" />源文件只读 · v0.14.0 · 配置版本
               {{ admin.saved.revision }}
             </p></template
           >

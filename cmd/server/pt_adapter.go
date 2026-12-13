@@ -174,6 +174,9 @@ func ptParseFeed(b []byte, base *url.URL, keyword string) ([]ptEntry, error) {
 	return result, nil
 }
 func ptFetch(ctx context.Context, raw, kind, keyword string) ([]ptEntry, error) {
+	return ptFetchWithClient(ctx, ptClient(), raw, kind, keyword)
+}
+func ptFetchWithClient(ctx context.Context, client *http.Client, raw, kind, keyword string) ([]ptEntry, error) {
 	u, e := ptURL(raw)
 	if e != nil {
 		return nil, e
@@ -187,7 +190,7 @@ func ptFetch(ctx context.Context, raw, kind, keyword string) ([]ptEntry, error) 
 		}
 		u.RawQuery = q.Encode()
 	}
-	b, e := ptHTTP(ctx, ptClient(), "GET", u.String(), nil)
+	b, e := ptHTTP(ctx, client, "GET", u.String(), nil)
 	if e != nil {
 		return nil, e
 	}
@@ -226,11 +229,15 @@ func (q *ptQB) add(ctx context.Context, raw, path, tag string) error {
 }
 
 type ptTorrent struct {
-	Hash        string  `json:"hash"`
-	Progress    float64 `json:"progress"`
-	State       string  `json:"state"`
-	ContentPath string  `json:"content_path"`
-	Tags        string  `json:"tags"`
+	Hash          string  `json:"hash"`
+	Progress      float64 `json:"progress"`
+	State         string  `json:"state"`
+	ContentPath   string  `json:"content_path"`
+	Tags          string  `json:"tags"`
+	DownloadSpeed int64   `json:"dlspeed"`
+	UploadSpeed   int64   `json:"upspeed"`
+	ETA           int64   `json:"eta"`
+	Category      string  `json:"category"`
 }
 
 func (q *ptQB) list(ctx context.Context, tag string) ([]ptTorrent, error) {

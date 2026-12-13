@@ -214,7 +214,7 @@ act(load);
       {{ r.reused }} 个来源
     </p>
     <button
-      class="mt-3"
+      class="danger mt-3"
       v-if="['queued', 'running'].includes(r.status)"
       :disabled="busy"
       @click="
