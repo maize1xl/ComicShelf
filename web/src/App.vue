@@ -24,7 +24,7 @@ function followHash() {
           "settings", "ai", "classification",
           "history",
           "integrations",
-          "pt",
+          ...(admin.ptEnabled ? ["pt"] : []),
           "users",
           "sso",
           "security",
@@ -161,6 +161,14 @@ async function auth() {
   });
   key.value = password.value = "";
   await admin.load();
+}
+async function togglePT(enabled: boolean) {
+  if (!admin.isAdmin) return;
+  const config = await request<{ enabled: boolean; revision: number }>("pt/settings");
+  if (config.enabled !== enabled) {
+    await request("pt/settings", "PUT", { ...config, enabled });
+  }
+  admin.ptEnabled = enabled;
 }
 async function save() {
   admin.saved = await request<Settings>("settings", "PUT", draft.value);
@@ -332,7 +340,7 @@ run(() => admin.load()).then(() => {
           <Integrations
             v-else-if="admin.page === 'integrations' && admin.isAdmin"
           />
-          <PT v-else-if="admin.page === 'pt' && admin.isAdmin" />
+          <PT v-else-if="admin.page === 'pt' && admin.isAdmin && admin.ptEnabled" />
           <SSO v-else-if="admin.page === 'sso' && admin.isAdmin" />
           <SecurityEvents
             v-else-if="admin.page === 'security' && admin.isAdmin"
@@ -345,6 +353,19 @@ run(() => admin.load()).then(() => {
             ><h1>系统设置</h1>
             <p>设置管理中心的站点名称和外观。</p>
             <BackgroundSettings />
+            <div v-if="admin.isAdmin" class="my-6 flex items-center justify-between gap-4">
+              <div>
+                PT 与订阅
+                <p>切换后立即生效。关闭时隐藏相关入口，保留配置和历史，不影响外部做种。</p>
+              </div>
+              <SwitchRoot
+                class="switch shrink-0"
+                aria-label="启用 PT 与订阅"
+                :disabled="busy"
+                :model-value="admin.ptEnabled"
+                @update:model-value="(value) => run(() => togglePT(value))"
+              ><SwitchThumb class="thumb" /></SwitchRoot>
+            </div>
             <form @submit.prevent="run(save)">
               <label
                 >站点名称<input

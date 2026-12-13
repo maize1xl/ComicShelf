@@ -119,7 +119,7 @@ async function load() {
       "search/capabilities",
     );
     if (!alive) return;
-    enabled.value = cap.pt_enabled ?? cap.pt;
+    admin.ptEnabled = enabled.value = cap.pt_enabled ?? cap.pt;
     const [result, messages] = await Promise.all([
       enabled.value
         ? request<{ items: Job[]; more: boolean }>(
@@ -193,16 +193,16 @@ onBeforeUnmount(() => {
 <template>
   <section class="downloads">
     <header>
-      <div>
+      <div v-if="enabled">
         <small>COMICSHELF / DOWNLOADS</small>
         <h2>{{ admin.isAdmin ? "下载与入库中心" : "我的下载" }}</h2>
         <p>同一资源复用下载任务；入库后按资源库权限提供阅读。</p>
       </div>
+      <h2 v-else>站内通知</h2>
       <button :disabled="busy" @click="load">刷新状态</button>
     </header>
-    <NoticeChannels />
+    <NoticeChannels v-if="enabled" />
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="!enabled && !busy">PT 模块未开启。已收到的通知仍可查看。</p>
     <div v-if="enabled" class="actions" style="flex-wrap: wrap">
       <label
         >下载状态<select v-model="state" :disabled="busy" @change="filterJobs">
@@ -238,8 +238,8 @@ onBeforeUnmount(() => {
         </button></template
       >
     </div>
-    <p role="status">{{ summary }}</p>
-    <div class="download-grid">
+    <p v-if="enabled" role="status">{{ summary }}</p>
+    <div v-if="enabled" class="download-grid">
       <article v-for="job in jobs" :key="job.id">
         <label v-if="admin.isAdmin"
           ><input

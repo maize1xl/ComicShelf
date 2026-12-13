@@ -22,8 +22,8 @@ const sections = [
   },
   {
     id: "settings",
-    name: "模块与下载器",
-    hint: "总开关与下载器连接",
+    name: "下载器与限额",
+    hint: "下载器连接与用户限额",
     icon: SlidersHorizontal,
   },
   { id: "sites", name: "站点管理", hint: "站点地址与认证方式", icon: Globe },
@@ -50,7 +50,8 @@ function chooseTab(id: string) {
   drawer.value?.close();
   window.scrollTo({ top: 0 });
 }
-import { request } from "./store";
+import { request, useAdmin } from "./store";
+const admin = useAdmin();
 import PTSites from "./PTSites.vue";
 import PTRules from "./PTRules.vue";
 import CookieSettings from "./CookieSettings.vue";
@@ -173,20 +174,19 @@ type Overview = {
 const overview = ref<Overview>();
 const rate = (bytes: number) => (bytes / 1048576).toFixed(2) + " MiB/s";
 async function load() {
-  [overview.value, config.value, feeds.value, roots.value] = await Promise.all([
+  config.value = await request<Config>("pt/settings");
+  if (!config.value.enabled) {
+    admin.ptEnabled = false;
+    admin.page = "settings";
+    return;
+  }
+  [overview.value, feeds.value, roots.value] = await Promise.all([
     request<Overview>("pt/overview"),
-    request<Config>("pt/settings"),
     request<Feed[]>("pt/feeds"),
     request<typeof roots.value>("libraries"),
   ]);
-  if (config.value.enabled) {
-    await loadItems();
-    await loadJobs();
-  } else {
-    items.value = [];
-    jobs.value = [];
-    preview.value = null;
-  }
+  await loadItems();
+  await loadJobs();
 }
 async function loadItems() {
   const v = await request<{ items: Item[]; more: boolean }>(
@@ -427,16 +427,7 @@ onMounted(() => run(load));
           <CookieSettings v-if="tab === 'cloud'" :pt-enabled="config.enabled" />
           <PTRules v-if="tab === 'rules'" />
           <form v-if="tab === 'settings'" @submit.prevent="run(save)">
-            <h2>模块与下载器</h2>
-            <label class="pt-check"
-              ><input
-                type="checkbox"
-                v-model="config.enabled"
-              />启用PT模块</label
-            >
-            <p>
-              关闭会等待正在处理的请求结束，然后阻止新站点访问、订阅调度、下载器请求与入库触发。保留配置和历史，不停止外部下载或做种。普通漫画扫描不受影响。
-            </p>
+            <h2>下载器与限额</h2>
             <label
               >qBittorrent地址<input
                 v-model="config.downloader_url"
