@@ -318,9 +318,16 @@ onBeforeUnmount(() => {
 }
 .downloads header {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.downloads header > button {
+  flex: none;
+}
+.downloads nav {
+  flex-wrap: wrap;
 }
 .download-grid {
   display: grid;

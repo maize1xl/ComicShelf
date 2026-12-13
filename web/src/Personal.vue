@@ -296,7 +296,10 @@ onMounted(() => run(refresh));
         </div>
         <button :disabled="busy" @click="run(refresh)">刷新</button>
       </div>
-      <div v-if="!['history', 'preferences'].includes(tab)" class="personal-stats">
+      <div
+        v-if="!['history', 'preferences'].includes(tab)"
+        class="personal-stats"
+      >
         <article v-for="[key, label] in stats" :key="key">
           <strong>{{ overview?.stats[key] ?? 0 }}</strong
           ><span>{{ label }}</span>
@@ -421,7 +424,7 @@ onMounted(() => run(refresh));
                   maxlength="80"
                   required
                   placeholder="例如：周末想看的漫画" /></label
-              ><button :disabled="busy">创建书单</button>
+              ><button class="primary" :disabled="busy">创建书单</button>
             </form>
             <label v-if="overview.lists.length"
               >选择书单<select
@@ -445,10 +448,11 @@ onMounted(() => run(refresh));
                   v-model="listName"
                   maxlength="80"
                   required /></label
-              ><button :disabled="busy">保存名称</button
+              ><button class="primary" :disabled="busy">保存名称</button
               ><button
                 type="button"
                 :disabled="busy"
+                class="danger"
                 @click="run(() => saveList(undefined, true))"
               >
                 删除此书单
@@ -459,6 +463,8 @@ onMounted(() => run(refresh));
             </p>
           </div>
           <form
+            role="search"
+            aria-label="个人中心作品搜索"
             class="personal-filter"
             @submit.prevent="
               page = 1;
@@ -467,12 +473,13 @@ onMounted(() => run(refresh));
           >
             <label
               >搜索作品<input
+                type="search"
                 v-model="q"
                 maxlength="100"
                 placeholder="中文名、原名或别名" /></label
             ><label v-if="tab === 'history'"
               >阅读日期<input type="date" v-model="date" /></label
-            ><button :disabled="busy">搜索</button>
+            ><button class="primary" :disabled="busy">搜索</button>
           </form>
           <h2>
             {{ tabs.find((t) => t[0] === tab)?.[1] }}
@@ -665,6 +672,7 @@ onMounted(() => run(refresh));
                       下移</button
                     ><button
                       :disabled="busy"
+                      class="danger"
                       @click="
                         run(() =>
                           saveList(
@@ -703,10 +711,11 @@ onMounted(() => run(refresh));
                   >书签备注<input v-model="i.note" maxlength="500"
                 /></label>
                 <div class="personal-actions">
-                  <button :disabled="busy" @click="run(() => bookmark(i))">
+                  <button class="primary" :disabled="busy" @click="run(() => bookmark(i))">
                     保存备注</button
                   ><button
                     :disabled="busy"
+                    class="danger"
                     @click="run(() => bookmark(i, true))"
                   >
                     删除书签
@@ -755,8 +764,8 @@ onMounted(() => run(refresh));
 }
 .personal-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
   padding: 6px;
   margin: 24px 0;
   border: 1px solid var(--line);
@@ -764,10 +773,15 @@ onMounted(() => run(refresh));
   background: var(--card);
   scrollbar-width: thin;
 }
+.personal-tabs button::after {
+  content: none;
+}
 .personal-tabs button {
-  flex: 0 0 auto;
+  flex: 1 0 68px;
+  justify-content: center;
+  font-size: 14px;
   min-height: 44px;
-  padding: 10px 18px;
+  padding: 8px 4px;
   border-radius: 8px;
   white-space: nowrap;
   color: var(--muted);
@@ -789,7 +803,6 @@ onMounted(() => run(refresh));
 .personal-shell::after {
   display: none;
 }
-.personal-filter,
 .list-editor form,
 .personal-preferences {
   padding: 16px;
@@ -1025,13 +1038,6 @@ onMounted(() => run(refresh));
   margin: 0;
   accent-color: var(--brand);
 }
-.personal-main button.record-delete {
-  color: light-dark(#b42332, #ffabb2);
-  background: light-dark(#fff5f5, #3a2028);
-  border: 1px solid light-dark(#efc4ca, #70404d);
-  min-height: 44px;
-  padding: 9px 16px;
-}
 .record-confirm {
   padding: 20px;
   border: 1px solid var(--line);
@@ -1211,9 +1217,6 @@ onMounted(() => run(refresh));
   }
   .personal-tabs {
     margin: 18px 0;
-  }
-  .personal-tabs button {
-    padding: 10px 14px;
   }
 }
 .personal-card label {

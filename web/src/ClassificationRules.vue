@@ -138,8 +138,8 @@ onMounted(() => run(load));
         ><label class="check"
           ><input v-model="form.enabled" type="checkbox" />启用</label
         >
-        <div>
-          <button :disabled="busy">保存规则</button
+        <div class="action-row">
+          <button class="primary" :disabled="busy">保存规则</button
           ><button v-if="form.id" type="button" @click="choose()">取消</button>
         </div>
       </form>

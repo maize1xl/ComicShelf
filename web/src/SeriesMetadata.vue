@@ -159,16 +159,21 @@ onMounted(() => run(load));
         >
       </div>
       <p v-if="metadata.manual_confirmed">已人工确认</p>
-      <button v-if="admin.canManage" :disabled="busy" type="submit">
+      <button
+        class="primary"
+        v-if="admin.canManage"
+        :disabled="busy"
+        type="submit"
+      >
         保存分类
       </button>
     </form>
-    <button v-if="admin.canManage" :disabled="busy" @click="run(suggest)">
-      查看规则分类建议
-    </button>
-    <button v-if="admin.isAdmin" :disabled="busy" @click="run(identify)">
-      AI 联网识别本作
-    </button>
+    <div class="action-row" v-if="admin.canManage">
+      <button :disabled="busy" @click="run(suggest)">查看规则分类建议</button>
+      <button v-if="admin.isAdmin" :disabled="busy" @click="run(identify)">
+        AI 联网识别本作
+      </button>
+    </div>
     <article v-for="s in suggestions" :key="s.rule_id">
       <strong>{{ s.rule_name }}：{{ s.label }}</strong>
       <p>{{ s.reason }}（{{ s.keywords.join("、") }}）</p>
@@ -181,8 +186,7 @@ onMounted(() => run(load));
       </button>
     </article>
     <div v-for="edition in editions" :key="edition.id" class="edition">
-      <span>{{ editionNames.get(edition.id) || "版本" }}</span
-      ><select
+      <span>{{ editionNames.get(edition.id) || "版本" }}</span><select
         v-model="edition.language"
         :disabled="!admin.canManage || busy"
         :aria-label="(editionNames.get(edition.id) || '版本') + '正文语言'"
@@ -197,6 +201,7 @@ onMounted(() => run(load));
       ><button
         v-if="admin.canManage"
         :disabled="busy"
+        class="primary"
         @click="run(() => saveLanguage(edition))"
       >
         保存语言</button

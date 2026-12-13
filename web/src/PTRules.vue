@@ -185,7 +185,7 @@ onMounted(() => run(load));
         保存后，启用中的订阅刷新会自动发送下载请求。非优先语言和未知语言仍需人工确认。
       </p>
       <div class="actions">
-        <button :disabled="busy">保存规则</button
+        <button class="primary" :disabled="busy">保存规则</button
         ><button type="button" :disabled="busy" @click="run(test)">
           预览已有候选
         </button>

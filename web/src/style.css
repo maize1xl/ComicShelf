@@ -48,33 +48,14 @@ p {
   font-size: 14px;
   color: var(--muted);
 }
-.logo,
-.primary {
-  background: #5944c7;
-  color: white;
+.logo {
   border-radius: 12px;
   padding: 9px;
   border: 1.5px solid #343065;
   box-shadow: 2px 3px #343065;
-}
-.logo {
   transform: rotate(-6deg);
   background: #ffabcd;
   color: #302c60;
-}
-.primary {
-  padding: 10px 20px;
-  font-weight: 700;
-  transition:
-    transform 0.15s,
-    box-shadow 0.15s;
-}
-.primary:not(:disabled):hover {
-  transform: translateY(-2px);
-  box-shadow: 2px 5px #343065;
-}
-.primary:active {
-  transform: translateY(1px);
 }
 .auth {
   width: min(92%, 1380px);
@@ -93,7 +74,7 @@ p {
   grid-template-columns: 25% minmax(0, 1fr);
   gap: 5%;
 }
-form,
+form:where(:not([role="search"])),
 section,
 aside {
   background: var(--card);
@@ -147,7 +128,7 @@ aside {
   margin: 0;
   padding: clamp(20px, 3.2vw, 40px);
 }
-form,
+form:where(:not([role="search"])),
 section,
 aside,
 header {
@@ -206,7 +187,7 @@ button {
 }
 button:disabled {
   opacity: 0.55;
-  cursor: wait;
+  cursor: not-allowed;
 }
 fieldset {
   margin: 26px 0;

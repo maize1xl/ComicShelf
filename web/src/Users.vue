@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Pencil, UserPlus } from "lucide-vue-next";
 import { onMounted, ref } from "vue";
 import { request, useAdmin, ApiError } from "./store";
 type User = {
@@ -87,9 +88,11 @@ onMounted(() => run(load));
 </script>
 <template>
   <div>
-    <div class="flex justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <h1>用户与资源库授权</h1>
-      <button :disabled="busy" @click="edit()">创建用户</button>
+      <button class="primary" :disabled="busy" @click="edit()">
+        <UserPlus :size="16" aria-hidden="true" />创建用户
+      </button>
     </div>
     <p>
       管理员可访问全部资源库；其他角色仅能访问勾选的库。修改账号会注销该账号的所有会话。
@@ -136,7 +139,7 @@ onMounted(() => run(load));
         >
         <p v-if="!roots.length">尚未添加资源库，新账号暂时看不到漫画。</p>
       </fieldset>
-      <div class="flex gap-3 mt-4">
+      <div class="action-row mt-4">
         <button class="primary" :disabled="busy">保存用户</button
         ><button type="button" @click="editing = false">取消</button>
       </div>
@@ -159,7 +162,9 @@ onMounted(() => run(load));
             {{ u.identities }}个外部身份</small
           >
         </div>
-        <button :disabled="busy" @click="edit(u)">编辑</button>
+        <button :disabled="busy" @click="edit(u)">
+          <Pencil :size="16" aria-hidden="true" />编辑
+        </button>
       </article>
     </div>
   </div>

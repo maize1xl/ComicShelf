@@ -112,7 +112,7 @@ onMounted(() => run(load));
       <p>
         自动创建的用户默认无资源库权限，需管理员授权。关闭自动创建时，已有用户先在“我的账号”中绑定身份。不按邮箱自动合并账号。
       </p>
-      <div class="flex gap-3">
+      <div class="action-row">
         <button class="primary" :disabled="busy">保存配置</button
         ><button type="button" :disabled="busy" @click="run(load)">
           重新加载

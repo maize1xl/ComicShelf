@@ -315,23 +315,25 @@ body:has(.app-layout) {
 .app-content nav .selected::after {
   display: none;
 }
-.app-content .shelf-shell > aside {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
+.app-content:has(> .shelf-browser) {
+  padding: 18px 24px 40px;
 }
-.app-content .library-label {
-  margin: 0;
-  font-size: 12px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+@media (min-width: 901px) {
+  :root:has(.shelf-browser) {
+    --sidebar-width: 220px;
+  }
+  :root.sidebar-collapsed:has(.shelf-browser) {
+    --sidebar-width: 64px;
+  }
+  .app-layout:has(.shelf-browser) .app-topbar {
+    height: 60px;
+    padding-inline: 24px;
+  }
 }
-.app-content .library-label select {
-  width: 170px;
-  margin: 0;
+@media (max-width: 900px) {
+  .app-content:has(> .shelf-browser) {
+    padding: 12px 14px 32px;
+  }
 }
 .app-content .management-tabs {
   display: none;
@@ -344,7 +346,7 @@ body:has(.app-layout) {
 .app-content h2 {
   font-weight: 650;
 }
-.app-content :is(form, section, aside) {
+.app-content :is(form:where(:not([role="search"])), section, aside) {
   box-shadow: none;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -356,46 +358,6 @@ body:has(.app-layout) {
   border: 0;
   background: transparent;
   box-shadow: none;
-}
-.app-content :is(button):not(.switch):not(.work-card):not(.cover-button) {
-  border-radius: 8px;
-}
-.app-content
-  button:not(.switch):not(.work-card):not(.cover-button):not([role="switch"]) {
-  min-height: 36px;
-}
-.app-content button.primary {
-  background: light-dark(#626de5, #6976e8);
-  border: 1px solid transparent;
-  color: #fff;
-  box-shadow: none;
-  padding: 9px 18px;
-  font-weight: 600;
-  transform: none;
-}
-.app-content button.primary:hover {
-  background: light-dark(#505ccd, #7986f8);
-  transform: none;
-  box-shadow: none;
-}
-.app-content
-  :is(
-    .management-actions,
-    .shelf-toolbar,
-    .personal-actions,
-    .personal-pagination,
-    .pt-tabs
-  )
-  button:not(.primary),
-.app-content form > button:not(.primary) {
-  border: 1px solid var(--line);
-  padding: 8px 14px;
-  background: var(--card);
-}
-.app-content
-  :is(.management-actions, .shelf-toolbar, .personal-actions)
-  button:not(.primary):hover {
-  background: var(--tint);
 }
 .app-content input:not([type="checkbox"]):not([type="range"]),
 .app-content select,
@@ -529,26 +491,7 @@ body:has(.app-layout) {
   .app-content h1 {
     font-size: 23px;
   }
-  .app-content .shelf-shell > aside {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  .app-content .library-label {
-    justify-content: space-between;
-  }
-  .app-content .library-label select {
-    flex: 1;
-    max-width: 260px;
-  }
   .app-content > .panel > aside nav button {
-    min-height: 42px;
-  }
-  .app-content
-    button:not(.switch):not(.work-card):not(.cover-button):not(
-      [role="switch"]
-    ) {
     min-height: 42px;
   }
   .app-content :is(input, select, textarea) {
@@ -590,7 +533,7 @@ body:has(.app-layout) {
 .app-content {
   position: relative;
 }
-.app-content :is(form, section, aside) {
+.app-content :is(form:where(:not([role="search"])), section, aside) {
   background: color-mix(in srgb, var(--card) 88%, transparent);
 }
 .app-sidebar,
@@ -601,6 +544,22 @@ body:has(.app-layout) {
   .app-background {
     background-position: 60% bottom;
   }
+}
+#app .app-content :is(form[role="search"], .filter-buttons) > button {
+  min-height: 44px;
+}
+@media (max-width: 900px) {
+  #app .app-content :is(form[role="search"], .filter-buttons) > button {
+    min-height: 46px;
+  }
+}
+form[role="search"] > :is(input, select) {
+  margin: 0;
+}
+form[role="search"] > label > :is(input, select) {
+  display: block;
+  width: 100%;
+  margin: 6px 0 0;
 }
 /* Shared fields: keep native keyboard/picker behavior across every page. */
 :root
@@ -614,12 +573,12 @@ body:has(.app-layout) {
   ) {
   box-sizing: border-box;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--field-min-height, 44px);
   border: 1px solid var(--line);
   border-radius: 8px;
   background-color: var(--card);
   color: var(--ink);
-  padding: 10px 12px;
+  padding: var(--field-padding-y, 10px) 12px;
   font-family: inherit;
   font-size: 14px;
   font-weight: 400;

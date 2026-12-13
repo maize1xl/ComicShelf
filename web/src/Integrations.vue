@@ -158,13 +158,6 @@ onMounted(() => run(load));
 .integration-panel form input {
   width: auto;
 }
-.integration-panel button {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 14px;
-  background: var(--card);
-  color: var(--ink);
-}
 .integration-actions {
   display: flex;
   gap: 12px;

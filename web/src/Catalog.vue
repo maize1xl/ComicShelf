@@ -193,7 +193,7 @@ async function save(reset = false) {
           <p>
             {{
               [
-                s.books[0]!.meta.author,
+                s.books[0]!.meta.author?.trim(),
                 s.books[0]!.meta.publisher,
                 s.books[0]!.meta.status,
               ]

@@ -52,6 +52,7 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
+const creating = ref(false);
 async function create() {
   secret.value = "";
   const v = await request<{ token: string }>("account/tokens", "POST", {
@@ -61,6 +62,7 @@ async function create() {
     roots: selected.value,
   });
   secret.value = v.token;
+  creating.value = false;
   name.value = "";
   await load();
 }
@@ -82,7 +84,18 @@ onMounted(() => run(load));
 </script>
 <template>
   <section id="access-tokens" class="token-panel">
-    <h2>访问令牌</h2>
+    <div class="token-heading">
+      <h2>访问令牌</h2>
+      <button
+        class="primary"
+        :disabled="busy || !!secret"
+        aria-controls="token-create"
+        :aria-expanded="creating"
+        @click="creating = !creating"
+      >
+        {{ creating ? "收起表单" : "新建令牌" }}
+      </button>
+    </div>
     <p>
       用于开放API与MCP。令牌只能访问选中的资源库，权限不会超过你的账号。完整令牌只在创建时展示一次，最多30个有效令牌。
     </p>
@@ -106,7 +119,7 @@ onMounted(() => run(load));
         ><button @click="secret = ''">我已保存，隐藏令牌</button>
       </div>
     </div>
-    <form @submit.prevent="run(create)">
+    <form v-show="creating" id="token-create" @submit.prevent="run(create)">
       <label
         >令牌名称<input
           aria-label="令牌名称"
@@ -170,6 +183,7 @@ onMounted(() => run(load));
         >到期 {{ time(t.expires_at) }} · 最近使用
         {{ time(t.last_used_at) }}（北京时间）</small
       ><button
+        class="danger"
         v-if="!t.revoked_at"
         :disabled="busy"
         @click="run(() => revoke(t.id))"
@@ -183,6 +197,14 @@ onMounted(() => run(load));
 <style scoped>
 .token-panel {
   min-width: 0;
+}
+.token-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
 .token-panel h2 {
   font-size: 1.2rem;
@@ -200,13 +222,6 @@ onMounted(() => run(load));
 .token-check input {
   width: auto;
   flex-shrink: 0;
-}
-.token-panel button {
-  padding: 9px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--ink);
 }
 .token-actions {
   display: flex;

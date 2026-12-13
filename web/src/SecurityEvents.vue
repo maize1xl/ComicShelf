@@ -82,24 +82,26 @@ onMounted(load);
         <option value="tasks">任务与计划</option>
       </select></label
     >
-    <button
-      :disabled="busy"
-      @click="
-        before = 0;
-        load();
-      "
-    >
-      刷新最新记录
-    </button>
-    <button
-      :disabled="busy || entries.length < 100"
-      @click="
-        before = entries[entries.length - 1]!.id;
-        load();
-      "
-    >
-      更早记录
-    </button>
+    <div class="action-row my-4">
+      <button
+        :disabled="busy"
+        @click="
+          before = 0;
+          load();
+        "
+      >
+        刷新最新记录
+      </button>
+      <button
+        :disabled="busy || entries.length < 100"
+        @click="
+          before = entries[entries.length - 1]!.id;
+          load();
+        "
+      >
+        更早记录
+      </button>
+    </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <article v-for="e in entries" :key="e.id" class="audit-row">
       <strong>{{ actions[e.action] || e.action }}</strong>

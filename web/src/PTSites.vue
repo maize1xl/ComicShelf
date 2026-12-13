@@ -123,13 +123,15 @@ onMounted(() => run(load));
             }}
           </p>
           <p v-if="site.last_error" role="alert">{{ site.last_error }}</p>
-          <button :disabled="busy" @click="choose(site)">编辑站点</button
-          ><button
-            :disabled="busy || !site.enabled"
-            @click="run(() => test(site))"
-          >
-            测试连接
-          </button>
+          <div class="action-row">
+            <button :disabled="busy" @click="choose(site)">编辑站点</button>
+            <button
+              :disabled="busy || !site.enabled"
+              @click="run(() => test(site))"
+            >
+              测试连接
+            </button>
+          </div>
           <p v-if="site.last_checked_at">
             上次检查：{{ new Date(site.last_checked_at).toLocaleString() }}
           </p>
@@ -181,8 +183,9 @@ onMounted(() => run(load));
           ><input v-model="form.enabled" type="checkbox" />启用站点（仍受 PT
           总开关控制）</label
         >
-        <div>
-          <button :disabled="busy" type="submit">保存站点</button
+        <div class="action-row">
+          <button class="primary" :disabled="busy" type="submit">
+            保存站点</button
           ><button v-if="form.id" type="button" @click="choose()">
             取消编辑
           </button>
@@ -192,8 +195,7 @@ onMounted(() => run(load));
     <h3>订阅归属</h3>
     <p>只允许绑定同站地址，未绑定的订阅保持独立运行。</p>
     <div v-for="feed in feeds" :key="feed.id" class="binding">
-      <span>{{ feed.name }}</span
-      ><select
+      <span>{{ feed.name }}</span><select
         :value="feed.site_id || ''"
         :disabled="busy"
         :aria-label="feed.name + '所属站点'"
@@ -266,9 +268,6 @@ onMounted(() => run(load));
 small {
   font-size: 0.75rem;
   font-weight: normal;
-}
-button + button {
-  margin-left: 0.5rem;
 }
 @media (max-width: 720px) {
   .site-layout {

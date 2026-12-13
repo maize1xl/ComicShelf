@@ -279,7 +279,12 @@ const size = (n: number) =>
     <small>COMICSHELF / SEARCH</small>
     <h1>发现你的下一本漫画</h1>
     <p>搜索中文名称、原名、作者或别名。</p>
-    <form class="search-form" @submit.prevent="search">
+    <form
+      class="search-form"
+      role="search"
+      aria-label="漫画与资源搜索"
+      @submit.prevent="search"
+    >
       <input
         ref="input"
         v-model="query"
@@ -336,7 +341,11 @@ const size = (n: number) =>
           class="comic-result"
           ><strong>{{ item.display_title }}</strong
           ><span v-if="item.display_title !== item.title">{{ item.title }}</span
-          ><span>{{ item.author || "作者未填写" }} · {{ item.books }} 卷册</span
+          ><span>{{
+            [item.author?.trim(), `${item.books} 卷册`]
+              .filter(Boolean)
+              .join(" · ")
+          }}</span
           ><b>查看作品 →</b></a
         >
       </div>
@@ -498,20 +507,32 @@ const size = (n: number) =>
         </li>
       </ul>
       <p>已有下载会复用任务，每项提交结果会单独记录。</p>
-      <button :disabled="downloadBusy" @click="downloadBatch">确认提交</button
-      ><button :disabled="downloadBusy" @click="batchPreview = false">
-        取消
-      </button>
+      <div class="action-row mt-3">
+        <button class="primary" :disabled="downloadBusy" @click="downloadBatch">
+          确认提交
+        </button>
+        <button :disabled="downloadBusy" @click="batchPreview = false">
+          取消
+        </button>
+      </div>
     </section>
     <p v-if="downloadNotice" role="status">{{ downloadNotice }}</p>
     <section v-if="downloadPreview" class="remote-result">
       <h2>确认下载</h2>
       <p>{{ downloadPreview.title }}</p>
       <p>将使用系统配置的下载器。下载后的阅读权限由资源库授权决定。</p>
-      <button :disabled="downloadBusy" @click="confirmDownload">确认下载</button
-      ><button :disabled="downloadBusy" @click="downloadPreview = undefined">
-        取消
-      </button>
+      <div class="action-row mt-3">
+        <button
+          class="primary"
+          :disabled="downloadBusy"
+          @click="confirmDownload"
+        >
+          确认下载
+        </button>
+        <button :disabled="downloadBusy" @click="downloadPreview = undefined">
+          取消
+        </button>
+      </div>
     </section>
   </section>
 </template>
@@ -590,10 +611,6 @@ fieldset.search-filters select {
 }
 .search-form select {
   width: 145px;
-}
-.search-form button {
-  padding: 10px 24px;
-  border-radius: 12px;
 }
 .result-grid {
   display: grid;

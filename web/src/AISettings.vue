@@ -222,13 +222,20 @@ onMounted(() => run(load));
     </form>
     <section v-if="cfg?.enabled && !dirty">
       <h2>手动识别</h2>
-      <form class="actions" @submit.prevent="run(search)">
+      <form
+        class="actions"
+        role="search"
+        aria-label="AI 识别作品查找"
+        @submit.prevent="run(search)"
+      >
         <input
+          type="search"
+          aria-label="搜索本地作品"
           v-model="query"
           maxlength="200"
           placeholder="搜索本地作品"
           required
-        /><button :disabled="busy">查找</button>
+        /><button class="primary" :disabled="busy">查找</button>
       </form>
       <label class="tick" v-for="book in books" :key="book.id"
         ><input
