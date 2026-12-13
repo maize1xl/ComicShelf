@@ -138,6 +138,7 @@ func (a api) readBook(c *gin.Context) {
 	}
 	book["sources"] = sources
 	book["source"] = selected
+	a.addPageTicket(c, book, selected)
 	book["progress"] = p
 	c.JSON(200, book)
 }

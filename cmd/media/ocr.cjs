@@ -11,7 +11,9 @@ async function recognize() {
   try {
     await worker.setParameters({ tessedit_pageseg_mode: lang === 'jpn_vert' ? PSM.SINGLE_BLOCK_VERT_TEXT : PSM.SPARSE_TEXT });
     const {data} = await worker.recognize(image);
-    process.stdout.write(data.text.trim());
+    // Preserve line breaks and Latin word boundaries, remove OCR gaps within CJK runs.
+    const text = data.text.trim().replace(/(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[ \t　]+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu, '');
+    process.stdout.write(text);
   } finally { await worker.terminate(); }
 }
 recognize().catch(() => process.exit(1));

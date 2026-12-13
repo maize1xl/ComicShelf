@@ -91,6 +91,7 @@ type Progress = {
 };
 type Neighbor = { id: string; number: string; kind: string };
 type Manifest = {
+  page_ticket?: string;
   id: string;
   title: string;
   number: string;
@@ -162,7 +163,7 @@ watch(() => page.value >= total.value - 2 ? manifest.value?.next?.id : undefined
       const s = book.source;
       if (!active || !s || s.missing || s.issue || s.format === "EPUB") return;
       const n = Math.max(1, Math.min(s.total, book.progress?.page || 1));
-      nextPreview.value = `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=0`;
+      nextPreview.value = imageURL(book, n, 0);
     } catch { /* Optional preview must never interrupt reading. */ }
   }, 700);
   cleanup(() => { active = false; clearTimeout(timer); });
@@ -183,9 +184,25 @@ const allLoaded = computed(() =>
     ? !chapterBusy.value && !chapterError.value
     : spread.value.every((n) => loaded.value[n]),
 );
+function imageURL(book: Manifest, n: number, retry: number) {
+  const s = book.source;
+  const url = `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=${retry}`;
+  const ticket = book.page_ticket;
+  if (!ticket || new URLSearchParams(location.search).get('cdn') === 'off') return url;
+  return `${url}&cs_ticket=${encodeURIComponent(ticket)}`;
+}
 function pageURL(n: number) {
-  const s = manifest.value!.source;
-  return `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=${retryKey.value}`;
+  return imageURL(manifest.value!, n, retryKey.value);
+}
+function pageFailed(n: number, event: Event) {
+  const img = event.target as HTMLImageElement;
+  const url = new URL(img.src);
+  if (url.searchParams.has('cs_ticket')) {
+    url.searchParams.delete('cs_ticket');
+    img.src = url.href;
+    return;
+  }
+  imageErrors.value[n] = true;
 }
 function epubURL(n: number) {
   const s = manifest.value!.source;
@@ -833,7 +850,7 @@ onBeforeUnmount(() => {
               :alt="`第 ${n} 页`"
               decoding="async"
               @load="imageLoaded(n, $event)"
-              @error="imageErrors[n] = true"
+              @error="pageFailed(n, $event)"
             />
             <div v-else class="sheet-placeholder">
               <span>第 {{ n }} 页</span
@@ -864,7 +881,7 @@ onBeforeUnmount(() => {
               :alt="`第 ${n} 页`"
               decoding="async"
               @load="imageLoaded(n, $event)"
-              @error="imageErrors[n] = true"
+              @error="pageFailed(n, $event)"
             />
             <div v-if="!loaded[n] || imageErrors[n]" class="image-status">
               <span>{{

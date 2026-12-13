@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { Activity, TextSearch, LoaderCircle, Check, X } from "lucide-vue-next";
 import { Sparkles, Globe, Server, ClipboardCheck } from "lucide-vue-next";
 import { request } from "./store";
+import OCRSettings from "./OCRSettings.vue";
 type Config = {
   enabled: boolean;
   auto_check: boolean;
@@ -275,6 +276,7 @@ onMounted(() => run(load));
         </div>
       </div>
     </dialog>
+    <OCRSettings />
     <section v-if="cfg?.enabled && !dirty">
       <h2>手动识别</h2>
       <form

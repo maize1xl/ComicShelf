@@ -51,14 +51,23 @@ func (a api) bookText(c *gin.Context) {
 			Version      int64
 			Consent      bool
 			Revision     int64
+			OCRRevision  int64 `json:"ocr_revision"`
+			OCRConsent   bool  `json:"ocr_consent"`
 		}
-		if c.ShouldBindJSON(&input) != nil || !slices.Contains([]string{"eng", "jpn", "jpn_vert", "chi_sim", "chi_tra"}, input.Lang) || !slices.Contains([]string{"", "简体中文", "繁體中文", "English", "日本語"}, input.Target) {
+		if c.ShouldBindJSON(&input) != nil || !slices.Contains([]string{"eng", "jpn", "jpn_vert", "chi_sim", "chi_tra", externalLang}, input.Lang) || !slices.Contains([]string{"", "简体中文", "繁體中文", "English", "日本語"}, input.Target) {
 			fail(c, 400, "请选择识别语言和翻译目标")
 			return
 		}
 		if input.Version != version {
 			fail(c, 409, "来源已经变化，请重新打开")
 			return
+		}
+		if input.Lang == externalLang {
+			rev, _ := a.externalOption(ctx, id, version)
+			if rev == 0 || rev != input.OCRRevision || !input.OCRConsent || input.Target != "" {
+				fail(c, 403, "分级或外部 OCR 配置不允许，或尚未确认发送图片")
+				return
+			}
 		}
 		if input.Target != "" {
 			s, e := a.aiSettings(ctx)
@@ -70,7 +79,7 @@ func (a api) bookText(c *gin.Context) {
 				return
 			}
 		}
-		tag, e := a.pool.Exec(ctx, `INSERT INTO book_text_jobs(source_id,media_version,lang,target,total,requested_by,model_revision) VALUES($1::uuid,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, id, version, input.Lang, input.Target, total, c.MustGet("admin").(db.AdminRow).ID, input.Revision)
+		tag, e := a.pool.Exec(ctx, `INSERT INTO book_text_jobs(source_id,media_version,lang,target,total,requested_by,model_revision,ocr_revision) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, id, version, input.Lang, input.Target, total, c.MustGet("admin").(db.AdminRow).ID, input.Revision, input.OCRRevision)
 		if failed(c, e) {
 			return
 		}
@@ -92,6 +101,7 @@ func (a api) bookText(c *gin.Context) {
 			if failed(c, e) {
 				return
 			}
+			out["ocr_revision"], out["ocr_rating"] = a.externalOption(ctx, id, version)
 			out["model"] = s.Model
 			out["endpoint"] = s.Endpoint
 			out["revision"] = s.Revision
@@ -107,7 +117,7 @@ func (a api) bookText(c *gin.Context) {
 		if len(job) > 0 {
 			out["job"] = job[0]
 		}
-		rows, e = a.pool.Query(ctx, `SELECT page,lang,target,CASE WHEN $4='' THEN body ELSE left(body,160) END AS body FROM book_text_pages WHERE source_id=$1::uuid AND media_version=$2 AND (($4='' AND page=$3) OR ($4<>'' AND strpos(lower(body),lower($4))>0)) ORDER BY page,lang,target LIMIT 50`, id, version, page, q)
+		rows, e = a.pool.Query(ctx, `SELECT page,lang,target,CASE WHEN $4='' THEN body ELSE left(body,160) END AS body FROM book_text_pages WHERE source_id=$1::uuid AND media_version=$2 AND (($4='' AND page=$3) OR ($4<>'' AND (strpos(lower(body),lower($4))>0 OR (lang<>'eng' AND strpos(replace(lower(body),' ',''),lower($4))>0)))) ORDER BY page,lang,target LIMIT 50`, id, version, page, q)
 		if failed(c, e) {
 			return
 		}
@@ -181,7 +191,11 @@ func (a api) textStep(parent context.Context) bool {
 		if e != nil {
 			return stop("读取页面失败")
 		}
-		body, e = localOCR(ctx, data, lang)
+		if lang == externalLang {
+			body, e = a.sendOCR(ctx, source, version, id, lease, data)
+		} else {
+			body, e = localOCR(ctx, data, lang)
+		}
 		if e != nil {
 			return stop(e.Error())
 		}

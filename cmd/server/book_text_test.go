@@ -46,6 +46,7 @@ func testBookText(t *testing.T, p *pgxpool.Pool, check func(string, string, stri
 	}
 	a.executeScan(ctx, job)
 	must(p.QueryRow(ctx, `SELECT id::text,media_version FROM sources WHERE root_id=$1::uuid`, root).Scan(&id, &v))
+	t.Run("signed_pages", func(t *testing.T) { testSignedPages(t, p, check, id) })
 	path := "/api/v1/sources/" + id + "/text"
 	req := fmt.Sprintf(`{"lang":"eng","version":%d}`, v)
 	check("POST", path, req, 202)
@@ -81,4 +82,5 @@ func testBookText(t *testing.T, p *pgxpool.Pool, check func(string, string, stri
 	if !strings.Contains(check("GET", path+"?page=2", "", 200).Body.String(), "漫画书架") {
 		t.Fatal("missing translation")
 	}
+	t.Run("external_ocr", func(t *testing.T) { testExternalOCR(t, p, check, id, v) })
 }

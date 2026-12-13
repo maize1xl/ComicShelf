@@ -157,6 +157,8 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 		}
 	})
 	admin.PUT("/settings", a.save)
+	admin.GET("/settings/ocr", a.ocrSettings)
+	admin.PUT("/settings/ocr", a.ocrSettings)
 	admin.GET("/settings/cdn", a.cdnSettings)
 	admin.PUT("/settings/cdn", a.cdnSettings)
 	admin.GET("/history", func(c *gin.Context) {

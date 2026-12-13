@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (a api) coverHandler() gin.HandlerFunc {
@@ -44,6 +45,13 @@ func (a api) coverHandler() gin.HandlerFunc {
 		}
 		if failed(c, err) {
 			return
+		}
+		if ticket, signed := c.GetQuery("cs_ticket"); signed {
+			if !reading || epubImage || format == "EPUB" || !validPageTicket(ticket, a.pageKey(c), session(c), version, time.Now().Unix()) {
+				fail(c, 403, "正文链接已失效，请重新加载")
+				return
+			}
+			c.Header("X-ComicShelf-Page-Verified", "1")
 		}
 		if epubImage {
 			n, e := strconv.Atoi(c.Param("image"))

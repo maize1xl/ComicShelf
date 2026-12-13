@@ -13,6 +13,7 @@ import (
 )
 
 type assetCDN struct {
+	Pages    bool   `json:"page_enabled"`
 	Enabled  bool   `json:"enabled"`
 	Origin   string `json:"origin"`
 	Revision int64  `json:"revision"`
@@ -31,7 +32,7 @@ func (a api) cdnSettings(c *gin.Context) {
 	var s assetCDN
 	ctx := c.Request.Context()
 	if c.Request.Method == "GET" {
-		if !failed(c, a.pool.QueryRow(ctx, `SELECT enabled,origin,revision FROM asset_cdn`).Scan(&s.Enabled, &s.Origin, &s.Revision)) {
+		if !failed(c, a.pool.QueryRow(ctx, `SELECT enabled,origin,revision,page_enabled FROM asset_cdn`).Scan(&s.Enabled, &s.Origin, &s.Revision, &s.Pages)) {
 			c.JSON(200, s)
 		}
 		return
@@ -45,7 +46,8 @@ func (a api) cdnSettings(c *gin.Context) {
 		fail(c, 400, "使用 HTTPS 域名，不含路径、端口或参数")
 		return
 	}
-	tag, err := a.pool.Exec(ctx, `UPDATE asset_cdn SET enabled=$1,origin=$2,revision=revision+1 WHERE revision=$3`, s.Enabled, s.Origin, s.Revision)
+	tag, err := a.pool.Exec(ctx, `UPDATE asset_cdn SET enabled=$1,origin=$2,revision=revision+1,page_enabled=$4,
+ page_key=CASE WHEN page_enabled<>$4 THEN gen_random_uuid() ELSE page_key END WHERE revision=$3`, s.Enabled, s.Origin, s.Revision, s.Pages)
 	if failed(c, err) {
 		return
 	}
