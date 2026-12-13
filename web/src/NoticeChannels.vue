@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { BellRing } from "lucide-vue-next";
-import { request } from "./store";
-const options = [
-  ["follow", "追更新资源"],
-  ["pt.download", "下载完成"],
-  ["pt.import", "入库成功或异常"],
-];
+import { request, useAdmin } from "./store";
+const admin = useAdmin();
+const options = computed(() => [
+  ["library.new", "新作品入库"],
+  ["library.update", "作品更新"],
+  ...(admin.canManage ? [["scan.issue", "扫描异常"]] : []),
+  ...(admin.ptEnabled ? [["follow", "追更新资源"], ["pt.download", "下载完成"], ["pt.import", "下载入库结果"]] : []),
+]);
 const names = {
   wechat: "微信 · Server酱 Turbo",
   telegram: "Telegram Bot",
@@ -76,7 +78,7 @@ function select(id: Channel) {
   message.value = error.value = "";
   const row = saved.value.find((x) => x.channel === id);
   enabled.value = !!row?.enabled;
-  events.value = row ? [...row.events] : options.map((o) => o[0]);
+  events.value = row ? [...row.events] : options.value.map((o) => o[0]);
 }
 async function load() {
   saved.value = await request<Config[]>(path);
@@ -133,8 +135,7 @@ function toggle(e: Event) {
       }}
     </summary>
     <p>
-      只发送事件摘要，不含漫画名、路径或站点信息。PT
-      关闭时暂停事件推送。测试会向已保存的接收方发送一条消息。
+      只发送事件摘要，不含漫画名、路径或站点信息。测试会向已保存的接收方发送一条消息。
     </p>
     <div class="action-row">
       <button

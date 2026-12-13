@@ -52,6 +52,7 @@ type Work = {
   sources: number;
   pages: number;
   created_at: string;
+  activity?: string;
   updated_at: string;
 };
 type Volume = {
@@ -822,6 +823,7 @@ onUnmounted(() => {
               <div v-else class="empty-cover">
                 <BookOpen :size="32" /><span>暂无封面</span>
               </div>
+              <span v-if="w.activity" class="absolute left-2 top-2 z-10 rounded-md px-2 py-1 text-xs font-semibold text-white" :class="w.activity === '新增' ? 'bg-emerald-700' : 'bg-violet-700'">{{ w.activity }}</span>
               <span class="book-count">{{ w.books }} 册</span>
             </div>
             <div class="card-copy">

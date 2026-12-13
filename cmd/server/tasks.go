@@ -400,6 +400,9 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 	} else {
 		_, e = tx.Exec(finish, `WITH ended AS (UPDATE scan_tasks t SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),lease_until=NULL,note=CASE WHEN cancel_requested THEN '任务已取消，原索引保留' ELSE r.scan_note END,result=jsonb_build_object('outcome',r.status) FROM library_roots r WHERE t.id=$1::uuid AND t.lease_token=$2::uuid AND t.state='running' AND r.id=t.root_id RETURNING t.id,t.state) INSERT INTO security_events(action,target) SELECT 'task.'||state,id::text FROM ended`, j.ID, j.Token)
 	}
+	if e == nil && parent.Err() == nil {
+		e = notifyFailedScan(finish, tx, j)
+	}
 	if e == nil {
 		e = tx.Commit(finish)
 	}

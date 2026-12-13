@@ -46,6 +46,7 @@ func assetHeaders(assets fs.FS) gin.HandlerFunc {
 			return
 		}
 		c.Header("X-ComicShelf-Resource", "asset")
+		c.Header("Access-Control-Allow-Origin", "*")
 		if versionedAsset.MatchString(name) {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		} else {

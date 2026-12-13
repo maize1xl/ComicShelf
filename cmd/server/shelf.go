@@ -100,6 +100,7 @@ func (a api) initializeShelf(ctx context.Context) error {
 }
 
 const shelfSelect = `SELECT t.id::text,t.root_id::text,t.title,t.chinese_title,t.translation_note,coalesce(nullif(t.chinese_title,''),t.title) AS display_title,t.author,t.description,t.aliases,t.tags,t.status,t.revision,t.created_at,t.updated_at,
+ CASE WHEN t.content_updated_at>=now()-interval '7 days' THEN CASE WHEN t.created_at=t.content_updated_at THEN '新增' ELSE '更新' END ELSE '' END AS activity,
  (t.cover_data IS NOT NULL) AS custom_cover,
  coalesce((SELECT id::text FROM sources WHERE id=t.cover_source AND NOT missing AND issue=''),(SELECT s.id::text FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN shelf_sources s ON s.book_id=b.id WHERE e.series_id=t.id AND NOT s.missing AND s.issue='' ORDER BY b.position,s.relative_path LIMIT 1),'') AS cover,
  (SELECT count(DISTINCT b.id) FROM shelf_sources s JOIN shelf_books b ON s.book_id=b.id JOIN shelf_editions e ON b.edition_id=e.id WHERE e.series_id=t.id) AS books,

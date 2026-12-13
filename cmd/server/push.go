@@ -156,12 +156,12 @@ func (a api) pushSettings(c *gin.Context) {
 			Enabled bool
 			Events  []string
 		}
-		if c.ShouldBindJSON(&in) != nil || len(in.Events) == 0 || len(in.Events) > 3 {
+		if c.ShouldBindJSON(&in) != nil || len(in.Events) == 0 || len(in.Events) > 6 {
 			fail(c, 400, "请至少选择一种通知")
 			return
 		}
 		for _, v := range in.Events {
-			if v != "follow" && v != "pt.download" && v != "pt.import" {
+			if v != "follow" && v != "pt.download" && v != "pt.import" && v != "library.new" && v != "library.update" && v != "scan.issue" {
 				fail(c, 400, "通知类型无效")
 				return
 			}
@@ -227,7 +227,8 @@ func (a api) pushNext(ctx context.Context, client *http.Client) (bool, error) {
 	var attempts int
 	var allowed bool
 	err = tx.QueryRow(ctx, `SELECT o.notice_id::text,o.user_id::text,o.channel,c.secret,n.kind,n.title,o.attempts,
- c.enabled AND c.revision=o.revision AND u.enabled AND n.kind=ANY(c.events) AND (SELECT enabled FROM pt_settings)
+ c.enabled AND c.revision=o.revision AND u.enabled AND n.kind=ANY(c.events) AND CASE WHEN n.kind IN ('follow','pt.download','pt.import') THEN (SELECT enabled FROM pt_settings)
+ ELSE `+libraryNoticeAccess+` END
  FROM notice_outbox o JOIN notice_channels c USING(user_id,channel) JOIN users u ON u.id=o.user_id
  JOIN user_notices n ON n.id=o.notice_id AND n.user_id=o.user_id
  WHERE o.due<=now() ORDER BY o.due,o.notice_id LIMIT 1 FOR UPDATE OF c,o SKIP LOCKED`).Scan(&id, &user, &ch, &secret, &kind, &title, &attempts, &allowed)
@@ -239,6 +240,12 @@ func (a api) pushNext(ctx context.Context, client *http.Client) (bool, error) {
 	}
 	text := ""
 	switch kind {
+	case "library.new":
+		text = "新作品已入库"
+	case "library.update":
+		text = "书架作品有更新"
+	case "scan.issue":
+		text = "资源库扫描异常"
 	case "follow":
 		text = "追更发现新资源"
 	case "pt.download":

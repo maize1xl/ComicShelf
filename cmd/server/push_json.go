@@ -200,7 +200,7 @@ func deliverJSON(ctx context.Context, client *http.Client, ch string, s pushSecr
 		payload = map[string]any{"title": title, "body": body, "device_key": s.Key, "group": "ComicShelf"}
 	case "webhook":
 		endpoint = s.Endpoint
-		event := map[string]string{"测试通知": "test", "追更发现新资源": "follow", "下载完成": "pt.download", "漫画已入库": "pt.import.indexed", "漫画入库需要处理": "pt.import.issue"}[text]
+		event := map[string]string{"新作品已入库": "library.new", "书架作品有更新": "library.update", "资源库扫描异常": "scan.issue", "测试通知": "test", "追更发现新资源": "follow", "下载完成": "pt.download", "漫画已入库": "pt.import.indexed", "漫画入库需要处理": "pt.import.issue"}[text]
 		payload = map[string]any{"source": "ComicShelf", "event": event, "title": title, "message": body}
 	default:
 		return "未知渠道", false

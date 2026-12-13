@@ -64,7 +64,7 @@ func testPersonalPush(t *testing.T, p *pgxpool.Pool, check func(string, string, 
 	})}
 	emit := func(kind, id string) {
 		t.Helper()
-		_, err := p.Exec(ctx, `INSERT INTO user_notices(user_id,kind,title,message,event_key) SELECT user_id,$1,'sensitive','sensitive',$2 FROM notice_channels WHERE channel='telegram' ON CONFLICT DO NOTHING`, kind, "push-test-"+id)
+		_, err := p.Exec(ctx, `INSERT INTO user_notices(user_id,kind,title,message,event_key) SELECT user_id,$1,'sensitive','sensitive',$2 FROM notice_channels WHERE channel='wechat' ON CONFLICT DO NOTHING`, kind, "push-test-"+id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,6 +126,15 @@ func testPersonalPush(t *testing.T, p *pgxpool.Pool, check func(string, string, 
 	if calls != 4 {
 		t.Fatal("PT disabled")
 	}
+	check("PUT", path+"/wechat", `{"enabled":true,"events":["library.new","library.update","scan.issue","follow","pt.download","pt.import"]}`, 204)
+	for _, kind := range []string{"library.new", "library.update", "scan.issue", "pt.download", "pt.import", "follow"} {
+		emit(kind, "independent-"+kind)
+		drain()
+	}
+	if calls != 7 {
+		t.Fatalf("expected three independent pushes with PT off, calls=%d", calls)
+	}
+	check("PUT", path+"/wechat", `{"enabled":true,"events":["follow"]}`, 204)
 	exec(`UPDATE pt_settings SET enabled=true`)
 	testJSONChannels(t, check, exec, drain)
 }

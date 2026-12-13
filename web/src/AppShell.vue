@@ -83,7 +83,8 @@ const groups = computed(() => [
     items: [
       { id: "shelf", label: "漫画书架", icon: BookOpen },
       { id: "search", label: "全局搜索", icon: Search },
-      { id: "downloads", label: admin.ptEnabled ? "下载与通知" : "站内通知", icon: admin.ptEnabled ? Rss : Bell },
+      ...(admin.ptEnabled ? [{ id: "downloads", label: "下载中心", icon: Rss }] : []),
+      { id: "notices", label: "消息通知", icon: Bell },
       { id: "personal", label: "个人中心", icon: Heart },
     ],
   },
@@ -168,9 +169,9 @@ const profileLinks = computed(() => [
       ]
     : [
         {
-          id: "downloads",
-          label: admin.ptEnabled ? "下载与通知" : "站内通知",
-          description: admin.ptEnabled ? "查看下载进度和站内消息" : "查看站内消息",
+          id: "notices",
+          label: "消息通知",
+          description: "查看站内消息和设置推送渠道",
           icon: Bell,
         },
       ]),
@@ -386,8 +387,8 @@ onBeforeUnmount(() => {
       <button
         class="icon-button notice-link"
         :aria-label="`通知，${unread} 条未读`"
-        :title="admin.ptEnabled ? '下载与通知' : '站内通知'"
-        @click="navigate('downloads')"
+        title="消息通知"
+        @click="navigate('notices')"
       >
         <Bell :size="20" /><small v-if="unread">{{
           unread > 99 ? "99+" : unread

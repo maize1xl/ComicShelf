@@ -175,6 +175,13 @@ func TestFoundation(t *testing.T) {
 	if err = p.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil || count != 1 || winner < 0 {
 		t.Fatal("administrator race")
 	}
+	check("PUT", api+"settings/cdn", `{"enabled":true,"origin":"https://bad.example/path"}`, 400)
+	check("PUT", api+"settings/cdn", `{"enabled":true,"origin":"https://static.example.com"}`, 200)
+	index := check("GET", "/", "", 200).Body.String()
+	if !strings.Contains(index, `integrity="sha384-`) || !strings.Contains(index, `https://static.example.com/assets/`) || strings.Contains(check("GET", "/?cdn=off", "", 200).Body.String(), "static.example.com") {
+		t.Fatal("CDN integrity or bypass failed")
+	}
+	check("PUT", api+"settings/cdn", `{"enabled":false,"revision":1}`, 200)
 	testBackground(t, check)
 	testLibraries(t, check)
 	testShelf(t, p, check)

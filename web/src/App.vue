@@ -15,7 +15,8 @@ function followHash() {
   const allowed = [
     "shelf",
     "search",
-    "downloads",
+    "notices",
+    ...(admin.ptEnabled ? ["downloads"] : []),
     "personal",
     "account",
     ...(admin.canManage ? ["management", "libraries", "tasks"] : []),
@@ -78,6 +79,7 @@ function toggleTheme() {
 }
 import AppShell from "./AppShell.vue";
 import BackgroundSettings from "./BackgroundSettings.vue";
+import CDNSettings from "./CDNSettings.vue";
 import defaultBackground from "./character.webp";
 import { SwitchRoot, SwitchThumb } from "reka-ui";
 import {
@@ -309,7 +311,8 @@ run(() => admin.load()).then(() => {
       <Shelf v-else-if="admin.page === 'shelf'" />
       <GlobalSearch v-else-if="admin.page === 'search'" />
       <AISettings v-else-if="admin.page === 'ai' && admin.isAdmin" />
-      <DownloadCenter v-else-if="admin.page === 'downloads'" />
+      <DownloadCenter v-else-if="admin.page === 'notices'" inbox />
+      <DownloadCenter v-else-if="admin.page === 'downloads' && admin.ptEnabled" />
       <ClassificationRules v-else-if="admin.page === 'classification' && admin.isAdmin" />
       <main
         v-else-if="draft && admin.canManage"
@@ -353,6 +356,7 @@ run(() => admin.load()).then(() => {
             ><h1>系统设置</h1>
             <p>设置管理中心的站点名称和外观。</p>
             <BackgroundSettings />
+            <CDNSettings v-if="admin.isAdmin" />
             <div v-if="admin.isAdmin" class="my-6 flex items-center justify-between gap-4">
               <div>
                 PT 与订阅

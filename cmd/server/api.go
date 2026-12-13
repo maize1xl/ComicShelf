@@ -65,7 +65,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
 	r.Group("/assets", assetHeaders(assets)).StaticFS("", http.FS(assets))
-	r.GET("/", func(c *gin.Context) { c.Header("Cache-Control", "no-cache"); c.FileFromFS("/", http.FS(dist)) })
+	r.GET("/", a.indexHandler(dist))
 	r.GET("/live", func(c *gin.Context) { c.JSON(200, gin.H{"status": "alive"}) })
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
@@ -154,6 +154,8 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 		}
 	})
 	admin.PUT("/settings", a.save)
+	admin.GET("/settings/cdn", a.cdnSettings)
+	admin.PUT("/settings/cdn", a.cdnSettings)
 	admin.GET("/history", func(c *gin.Context) {
 		h, err := a.q.History(c.Request.Context())
 		if !failed(c, err) {

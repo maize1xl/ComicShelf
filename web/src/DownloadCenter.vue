@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref } from "vue";
 import { request, useAdmin } from "./store";
 import NoticeChannels from "./NoticeChannels.vue";
 const admin = useAdmin();
+const props = defineProps<{ inbox?: boolean }>();
 const state = ref(""),
   importState = ref(""),
   selected = ref<string[]>([]),
@@ -115,13 +116,16 @@ async function load() {
   busy.value = true;
   error.value = "";
   try {
+    if (props.inbox) {
+      notices.value = await request<Notice[]>("notices");
+      return;
+    }
     const cap = await request<{ pt: boolean; pt_enabled?: boolean }>(
       "search/capabilities",
     );
     if (!alive) return;
     admin.ptEnabled = enabled.value = cap.pt_enabled ?? cap.pt;
-    const [result, messages] = await Promise.all([
-      enabled.value
+    const result = await (enabled.value
         ? request<{ items: Job[]; more: boolean }>(
             "pt/downloads?" +
               new URLSearchParams({
@@ -130,16 +134,14 @@ async function load() {
                 import_state: importState.value,
               }),
           )
-        : Promise.resolve({ items: [], more: false }),
-      request<Notice[]>("notices"),
-    ]);
+        : Promise.resolve({ items: [], more: false }));
     if (alive) {
       jobs.value = result.items;
       selected.value = selected.value.filter((id) =>
         result.items.some((j) => j.id === id),
       );
       more.value = result.more;
-      notices.value = messages;
+      if (!enabled.value) admin.page = "notices";
     }
   } catch (e) {
     if (alive) error.value = e instanceof Error ? e.message : "加载失败";
@@ -198,10 +200,10 @@ onBeforeUnmount(() => {
         <h2>{{ admin.isAdmin ? "下载与入库中心" : "我的下载" }}</h2>
         <p>同一资源复用下载任务；入库后按资源库权限提供阅读。</p>
       </div>
-      <h2 v-else>站内通知</h2>
+      <h2 v-else-if="inbox">消息通知</h2>
       <button :disabled="busy" @click="load">刷新状态</button>
     </header>
-    <NoticeChannels v-if="enabled" />
+    <NoticeChannels v-if="inbox" />
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-if="enabled" class="actions" style="flex-wrap: wrap">
       <label
@@ -297,8 +299,9 @@ onBeforeUnmount(() => {
       ><span>第 {{ page }} 页</span
       ><button :disabled="busy || !more" @click="turn(1)">下一页</button>
     </nav>
+    <template v-if="inbox">
     <header>
-      <h2>处理通知</h2>
+      <h2>站内消息</h2>
       <button :disabled="busy || !notices.length" @click="read()">
         全部标为已读
       </button>
@@ -312,6 +315,7 @@ onBeforeUnmount(() => {
       <time>{{ new Date(n.created_at).toLocaleString() }}</time
       ><button v-if="!n.read" @click="read(n)">标记已读</button>
     </article>
+    </template>
   </section>
 </template>
 <style scoped>

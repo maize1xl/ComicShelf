@@ -148,6 +148,24 @@ const visible = new Set<HTMLElement>();
 const isEPUB = computed(() => manifest.value?.source.format === "EPUB");
 const total = computed(() => manifest.value?.source.total || 1);
 const continuous = computed(() => mode.value === "continuous" && !isEPUB.value);
+const nextPreview = ref("");
+watch(() => page.value >= total.value - 2 ? manifest.value?.next?.id : undefined, (id, _, cleanup) => {
+  nextPreview.value = "";
+  const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (!id || net?.saveData || net?.effectiveType?.includes("2g")) return;
+  let active = true;
+  const timer = window.setTimeout(async () => {
+    if (document.hidden) return;
+    try {
+      const book = await request<Manifest>(`books/${id}/reader`);
+      const s = book.source;
+      if (!active || !s || s.missing || s.issue || s.format === "EPUB") return;
+      const n = Math.max(1, Math.min(s.total, book.progress?.page || 1));
+      nextPreview.value = `/api/v1/sources/${s.id}/pages/${n}?cs_static=page&v=${s.media_version}&retry=0`;
+    } catch { /* Optional preview must never interrupt reading. */ }
+  }, 700);
+  cleanup(() => { active = false; clearTimeout(timer); });
+});
 const pageNumbers = computed(() =>
   Array.from({ length: total.value }, (_, i) => i + 1),
 );
@@ -864,6 +882,7 @@ onBeforeUnmount(() => {
         alt=""
         aria-hidden="true"
       />
+      <img v-if="nextPreview" :src="nextPreview" fetchpriority="low" class="reader-preload" alt="" aria-hidden="true" />
       <div class="reader-bottom" v-show="chrome">
         <div class="reader-position">
           <button :disabled="page === 1" @click="step(-1)" aria-label="上一页">

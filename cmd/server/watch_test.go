@@ -25,6 +25,7 @@ func testWatch(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	dir := filepath.Join(t.TempDir(), "watch")
 	must(os.MkdirAll(filepath.Join(dir, "Anchor"), 0700))
 	must(os.WriteFile(filepath.Join(dir, "Anchor", "1.png"), []byte("anchor"), 0600))
+	must(os.WriteFile(filepath.Join(dir,"Anchor","3.png"),[]byte("anchor2"),0600))
 	data, _ := json.Marshal(map[string]string{"name": "监听测试", "path": dir})
 	check("POST", "/api/v1/libraries", string(data), 204)
 	var id string
@@ -119,6 +120,7 @@ func testWatch(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	age()
 	claim(false)
 	must(os.WriteFile(page, []byte("changed"), 0600))
+	must(os.WriteFile(filepath.Join(dir,"Anchor","3.png"),[]byte("updated anchor"),0600))
 	scan()
 	must(os.Remove(page))
 	scan()
@@ -129,6 +131,11 @@ func testWatch(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	must(os.Rename(folder, filepath.Join(dir, "系列", "第二卷")))
 	scan()
 	verify("系列/第二卷", false)
+	var kinds int
+	must(p.QueryRow(ctx, `SELECT count(DISTINCT kind) FROM user_notices WHERE target_id=$1::uuid AND kind IN ('library.new','library.update')`, id).Scan(&kinds))
+	if kinds != 2 {
+		t.Fatal("missing library notices", kinds)
+	}
 	must(os.WriteFile(filepath.Join(dir, "系列", "第二卷", "2.jpg"), []byte("new"), 0600))
 	wait()
 	check("PUT", url, `{"enabled":true,"interval_minutes":60,"revision":1}`, 204)

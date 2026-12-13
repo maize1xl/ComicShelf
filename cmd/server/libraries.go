@@ -233,6 +233,9 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	if e != nil {
 		return e
 	}
+	if e = stageLibraryChanges(ctx, tx, id); e != nil {
+		return e
+	}
 	_, e = tx.Exec(ctx, `UPDATE library_roots SET scan_note='',scan_ms=greatest(0,extract(epoch from (clock_timestamp()-started_at))*1000)::bigint,reused=(SELECT count(*) FROM scan_stage WHERE reused) WHERE id=$1`, id)
 	if e != nil {
 		return e
@@ -257,6 +260,9 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 		return e
 	}
 	if e = syncShelf(ctx, tx); e != nil {
+		return e
+	}
+	if e = notifyLibraryChanges(ctx, tx, id, token); e != nil {
 		return e
 	}
 	if taskID != "" {
