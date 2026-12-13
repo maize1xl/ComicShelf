@@ -170,6 +170,7 @@ func TestFoundation(t *testing.T) {
 	<-workerDone
 	testTasks(t, p, check)
 	testOpenAccess(t, p, check)
+	t.Run("personal_push", func(t *testing.T) { testPersonalPush(t, p, check) })
 	testPT(t, p, check)
 	testMetadataSearch(t, p, check)
 	t.Run("ai_and_cloud", func(t *testing.T) { testServices(t, p, check) })

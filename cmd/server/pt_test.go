@@ -52,6 +52,7 @@ func testPTToken(t *testing.T, p *pgxpool.Pool, root string) func() {
 	}
 	call("/api/v1/pt/settings", "GET", "", 403)
 	call("/api/v1/personal/follows", "GET", "", 403)
+	call("/api/v1/notices/channels", "GET", "", 403)
 	if _, e := p.Exec(ctx, `DELETE FROM api_token_roots WHERE token_id=$1::uuid`, id); e != nil {
 		t.Fatal(e)
 	}

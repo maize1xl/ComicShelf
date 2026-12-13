@@ -574,7 +574,12 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 		note = "下载完成；未配置入库目录"
 	}
 	_, e = conn.Exec(ctx, `UPDATE pt_downloads SET state=$2,torrent_hash=$3,progress=$4,note=$5,download_speed=$6,upload_speed=$7,eta=$8,category=$9,tags=$10,updated_at=now() WHERE id=$1::uuid`, id, state, t.Hash, t.Progress, note, max(int64(0), t.DownloadSpeed), max(int64(0), t.UploadSpeed), max(int64(0), t.ETA), t.Category, t.Tags)
-	if e != nil || !done || root == "" {
+	if e != nil || !done {
+		return e
+	}
+	_, e = conn.Exec(ctx, `INSERT INTO user_notices(user_id,kind,title,message,target_id,event_key)
+    SELECT user_id,'pt.download','下载完成','下载器已完成任务，请在下载与通知中查看入库进度。',download_id,'pt.download:'||download_id::text||':'||user_id::text FROM pt_download_requests WHERE download_id=$1::uuid ON CONFLICT(event_key) DO NOTHING`, id)
+	if e != nil || root == "" {
 		return e
 	}
 	var rootPath string

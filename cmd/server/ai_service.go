@@ -69,18 +69,21 @@ func sealAIKey(endpoint, key string) (string, error) {
 	return base64.StdEncoding.EncodeToString(c.Seal(nil, nil, []byte(key), []byte(endpoint))), nil
 }
 func (s aiConfig) key() (string, error) {
-	if s.Secret == "" {
+	return openIntegrationSecret(s.Endpoint, s.Secret)
+}
+func openIntegrationSecret(binding, secret string) (string, error) {
+	if secret == "" {
 		return "", nil
 	}
 	c, e := aiCipher(false)
 	if e != nil {
 		return "", e
 	}
-	buf, e := base64.StdEncoding.DecodeString(s.Secret)
+	buf, e := base64.StdEncoding.DecodeString(secret)
 	if e != nil || len(buf) < c.Overhead() {
 		return "", errors.New("密钥无效")
 	}
-	plain, e := c.Open(nil, nil, buf, []byte(s.Endpoint))
+	plain, e := c.Open(nil, nil, buf, []byte(binding))
 	return string(plain), e
 }
 func aiURL(raw string) bool {

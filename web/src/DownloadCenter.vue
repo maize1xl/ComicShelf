@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import { request, useAdmin } from "./store";
+import NoticeChannels from "./NoticeChannels.vue";
 const admin = useAdmin();
 const state = ref(""),
   importState = ref(""),
@@ -199,6 +200,7 @@ onBeforeUnmount(() => {
       </div>
       <button :disabled="busy" @click="load">刷新状态</button>
     </header>
+    <NoticeChannels />
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!enabled && !busy">PT 模块未开启。已收到的通知仍可查看。</p>
     <div v-if="enabled" class="actions" style="flex-wrap: wrap">
