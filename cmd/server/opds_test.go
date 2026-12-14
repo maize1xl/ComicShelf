@@ -60,6 +60,16 @@ func testOPDS(t *testing.T, p *pgxpool.Pool, handler http.Handler, root, book, h
 	if !strings.Contains(w.Body.String(), id+"/file") {
 		t.Fatal("missing acquisition link")
 	}
+	if _, err := p.Exec(t.Context(), `UPDATE nas_settings SET readers=readers||'{"download":false}'`); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(call(download, "/opds?q=opds-fixture", "", 200).Body.String(), id+"/file") {
+		t.Fatal("disabled download advertised")
+	}
+	call(download, "/opds/sources/"+id+"/file", "bytes=0-7", 403)
+	if _, err := p.Exec(t.Context(), `UPDATE nas_settings SET readers=DEFAULT`); err != nil {
+		t.Fatal(err)
+	}
 	call(download, "/opds/sources/"+hidden+"/file", "", 404)
 	w = call(download, "/opds/sources/"+id+"/file", "bytes=0-7", 206)
 	if w.Body.String() != string(original[:8]) {

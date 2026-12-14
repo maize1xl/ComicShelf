@@ -14,7 +14,7 @@ func testHistory(t *testing.T, p *pgxpool.Pool, check func(string, string, strin
 	check("PUT", path, `{"days":7}`, 204)
 	check("GET", "/api/v1/operations/readers", "", 200)
 	check("PUT", "/api/v1/operations/readers", `{"origin":"https://example.com/private"}`, 400)
-	check("GET", "/api/v1/operations/scan?token=opaque-private", "", 200)
+	check("GET", "/komga/api/v1/libraries?token=opaque-private", "", 401)
 	var actor string
 	if e := p.QueryRow(t.Context(), `SELECT id::text FROM users LIMIT 1`).Scan(&actor); e != nil {
 		t.Fatal(e)

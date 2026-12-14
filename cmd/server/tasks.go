@@ -100,6 +100,9 @@ func (a api) cancelTask(c *gin.Context, byRoot bool) {
 		return
 	}
 	_, e = tx.Exec(ctx, `UPDATE scan_tasks SET paused=false,cancel_requested=true,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,finished_at=CASE WHEN state='queued' THEN now() ELSE finished_at END,note='已请求取消，原索引保留' WHERE id=$1::uuid`, id)
+	if e == nil && state == "queued" {
+		_, e = tx.Exec(ctx, `UPDATE library_roots r SET scan_note='已取消，原索引保留' FROM scan_tasks t WHERE t.id=$1::uuid AND r.id=t.root_id AND r.status='cancelled'`, id)
+	}
 	if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "task.cancel", id)) || failed(c, tx.Commit(ctx)) {
 		return
 	}

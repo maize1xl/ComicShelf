@@ -113,6 +113,7 @@ func (a api) readerDevice(c *gin.Context, proof *komgaProof, session bool) bool 
 	case strings.HasSuffix(p, "/file"):
 		allowed = s.Atom && s.Download
 	}
+	c.Set("reader_download", s.Download)
 	if !enabled || !allowed {
 		fail(c, 403, "该阅读方式已停用")
 		return false
@@ -125,11 +126,14 @@ func (a api) readerDevice(c *gin.Context, proof *komgaProof, session bool) bool 
 			break
 		}
 	}
-	client := fmt.Sprintf("%s · %x", label, sha256.Sum256([]byte(ua+"\x00"+c.GetHeader("X-Device-ID"))))[:len(label)+4+16]
+	fingerprint := sha256.Sum256([]byte(ua + "\x00" + c.GetHeader("X-Device-ID")))
+	client := fmt.Sprintf("%s · %x", label, fingerprint[:8])
 	var id string
 	var blocked bool
 	var gen int64
-	e := a.pool.QueryRow(ctx, `INSERT INTO reader_devices(user_id,protocol,client) VALUES($1,$2,$3) ON CONFLICT(user_id,protocol,client) DO UPDATE SET last_seen=now() RETURNING id::text,blocked,generation`, user, protocol, client).Scan(&id, &blocked, &gen)
+	e := a.pool.QueryRow(ctx, `WITH recent AS (SELECT id::text,blocked,generation FROM reader_devices WHERE user_id=$1 AND protocol=$2 AND client=$3 AND last_seen>now()-interval '15 seconds'),
+ touched AS (INSERT INTO reader_devices(user_id,protocol,client) SELECT $1,$2,$3 WHERE NOT EXISTS(SELECT FROM recent) ON CONFLICT(user_id,protocol,client) DO UPDATE SET last_seen=now() RETURNING id::text,blocked,generation)
+ SELECT * FROM recent UNION ALL SELECT * FROM touched`, user, protocol, client).Scan(&id, &blocked, &gen)
 	if failed(c, e) {
 		return false
 	}

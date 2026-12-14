@@ -59,6 +59,9 @@ func testAccess(t *testing.T, p *pgxpool.Pool, admin func(string, string, string
 	for _, user := range []string{reader, librarian} {
 		newSession(user)
 		call("GET", "/operations/logs", "", 403)
+		call("GET", "/operations/logs/history?download=1", "", 403)
+		call("GET", "/operations/readers", "", 403)
+		call("GET", "/operations/scan", "", 403)
 		for _, path := range []string{"/settings/ocr", "/settings/cdn"} {
 			call("GET", path, "", 403)
 			call("PUT", path, `{}`, 403)

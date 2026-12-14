@@ -235,6 +235,7 @@ act(load);
     </div>
     <p class="break-all mt-1">{{ r.path }}</p>
     <ScanProgress v-if="r.status === 'running'" :snapshot="r.scan_progress" />
+    <p v-else-if="r.status === 'queued' && r.scan_progress?.available_at && Date.parse(r.scan_progress.available_at)>Date.now()">等待恢复，预计 {{ scheduleTime(r.scan_progress.available_at) }} 后重试</p>
     <p v-else-if="r.scan_note && r.status !== 'queued'">{{ r.scan_note }}</p>
     <p v-if="r.scan_ms && r.status === 'ready'">
       本次耗时 {{ (r.scan_ms / 1000).toFixed(2) }} 秒 · 复用
@@ -284,7 +285,7 @@ act(load);
         @click="act(() => scan(r.id))"
       >
         {{
-          r.status === "queued"
+          r.status === "paused" ? "已暂停" : r.status === "queued"
             ? "已加入队列"
             : r.status === "running"
               ? "扫描中…"
