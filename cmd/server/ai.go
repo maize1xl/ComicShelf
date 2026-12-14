@@ -233,9 +233,11 @@ func (a api) aiTick(ctx context.Context) {
 	defer cancel()
 	note := ""
 	if a.aiCheck(budget, s, id) != nil {
+		recordEvent("AI", "WARN", "自动识别失败，等待重试")
 		note = "自动识别未成功，将在十分钟后重试该作品"
 		_, _ = a.pool.Exec(ctx, `INSERT INTO ai_retries(series_id,retry_at) SELECT $1::uuid,now()+interval '10 minutes' FROM ai_settings WHERE revision=$2 ON CONFLICT(series_id) DO UPDATE SET retry_at=excluded.retry_at`, id, s.Revision)
 	} else {
+		recordEvent("AI", "INFO", "自动识别完成")
 		_, _ = a.pool.Exec(ctx, `DELETE FROM ai_retries WHERE series_id=$1::uuid`, id)
 	}
 	_, _ = a.pool.Exec(ctx, `UPDATE ai_settings SET last_error=$1 WHERE revision=$2`, note, s.Revision)

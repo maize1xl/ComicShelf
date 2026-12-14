@@ -21,8 +21,9 @@ import (
 
 // Separate from Web sessions. Proofs are process-local and bound to the current password hash.
 type komgaProof struct {
-	user, hash string
-	until      time.Time
+	user, hash, device string
+	generation         int64
+	until              time.Time
 }
 type komgaAuth struct {
 	sync.Mutex
@@ -104,7 +105,7 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 				deny()
 				return
 			}
-			proof = komgaProof{cred.ID.String(), cred.PasswordHash, time.Now().Add(5 * time.Minute)}
+			proof = komgaProof{user: cred.ID.String(), hash: cred.PasswordHash, until: time.Now().Add(5 * time.Minute)}
 			k.store(key, proof)
 		}
 		var user db.AdminRow
@@ -119,6 +120,9 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 		}
 		a.loadPrincipal(c, user, role, display)
 		if c.IsAborted() {
+			return
+		}
+		if !a.readerDevice(c, &proof, !basic) {
 			return
 		}
 		switch c.FullPath() {
@@ -170,6 +174,8 @@ func (a api) readerProtocols(r *gin.Engine) {
 	}
 	v.GET("/series/new", a.komgaList(true))
 	v.GET("/series/updated", a.komgaList(true))
+	v.GET("/books/new", a.komgaList(false))
+	v.GET("/books/updated", a.komgaList(false))
 	v.GET("/books/ondeck", a.komgaList(false))
 	v.GET("/series/:id/books", a.komgaList(false))
 	v.GET("/books/:id/pages", a.komgaMedia)

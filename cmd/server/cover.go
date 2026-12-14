@@ -79,7 +79,7 @@ func (a api) coverHandler() gin.HandlerFunc {
 		if reading {
 			readingUntil.Store(time.Now().Unix() + 20)
 		}
-		jpegPage := strings.HasPrefix(c.FullPath(), "/opds/")
+		jpegPage := strings.HasPrefix(c.FullPath(), "/opds/") || strings.HasPrefix(c.FullPath(), "/komga/") && (c.Query("convert") == "jpeg" || c.Query("convert") == "jpg")
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
 		etag := `"` + key + `"`
 		if jpegPage {

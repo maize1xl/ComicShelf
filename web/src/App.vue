@@ -24,7 +24,7 @@ function followHash() {
       ? [
           "settings", "ai", "classification",
           "history",
-          "integrations",
+          "integrations","readers",
           ...(admin.ptEnabled ? ["pt"] : []),
           "users",
           "sso",
@@ -45,6 +45,7 @@ import GlobalSearch from "./GlobalSearch.vue";
 import Personal from "./Personal.vue";
 import Account from "./Account.vue";
 import Management from "./Management.vue";
+import Readers from "./Readers.vue";
 import Integrations from "./Integrations.vue";
 import PT from "./PT.vue";
 import AISettings from "./AISettings.vue";
@@ -340,7 +341,8 @@ run(() => admin.load()).then(() => {
             "
           />
           <Users v-else-if="admin.page === 'users' && admin.isAdmin" />
-          <Integrations
+          <Readers v-else-if="admin.page === 'readers' && admin.isAdmin" />
+ <Integrations
             v-else-if="admin.page === 'integrations' && admin.isAdmin"
           />
           <PT v-else-if="admin.page === 'pt' && admin.isAdmin && admin.ptEnabled" />

@@ -12,12 +12,7 @@ const admin = useAdmin(),
   error = ref(""),
   notice = ref("");
 const mcpURL = location.origin + "/mcp",
-  specURL = location.origin + "/api/v1/openapi.json",
-  readerURLs = [
-    { name: "Komga", url: location.origin + "/komga" },
-    { name: "OPDS 1.2 / PSE", url: location.origin + "/opds/v1.2/catalog" },
-    { name: "OPDS 2.0", url: location.origin + "/opds/v2/catalog" },
-  ];
+  specURL = location.origin + "/api/v1/openapi.json";
 const example = JSON.stringify(
   {
     mcpServers: {
@@ -117,15 +112,7 @@ onMounted(() => run(load));
         REST写入使用JSON请求体，并设置X-ComicShelf: 1；MCP调用不需要该请求头。
       </p>
     </section>
-    <section>
-      <h2>第三方阅读器</h2>
-      <p>选择客户端支持的协议，填写下方地址和 ComicShelf 本地账号密码即可阅读授权漫画。远程访问请使用 HTTPS。</p>
-      <label v-for="item in readerURLs" :key="item.name">
-        {{ item.name }}<input :value="item.url" readonly :aria-label="item.name + ' 地址'" @focus="($event.target as HTMLInputElement).select()" />
-      </label>
-      <p>OPDS 在线阅读需要客户端支持 PSE 或 Divina。同步进度需要客户端支持进度回传，预加载图片不会改变已读状态。</p>
-      <p>下载原文件请开启开放 API，使用 /api/v1/opds 和个人令牌，单独授予浏览及下载权限。图片目录不会重新打包。</p>
-    </section>
+<p>Komga 与 OPDS 的连接地址和权限请在「第三方阅读器」中管理。</p>
     <section>
       <h2>可用能力</h2>
       <p>

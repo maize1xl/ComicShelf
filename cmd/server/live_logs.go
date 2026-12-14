@@ -13,14 +13,17 @@ import (
 var liveLogs = logWindow{epoch: rand.Text()}
 
 type logEntry struct {
-	ID      uint64           `json:"id"`
-	Time    time.Time        `json:"time"`
-	Level   string           `json:"level"`
-	Msg     string           `json:"msg"`
-	Task    string           `json:"task_id,omitempty"`
-	Trigger string           `json:"trigger,omitempty"`
-	Note    string           `json:"note,omitempty"`
-	Counts  map[string]int64 `json:"counts,omitempty"`
+	Category string           `json:"category"`
+	Actor    string           `json:"actor,omitempty"`
+	Device   string           `json:"device,omitempty"`
+	ID       uint64           `json:"id"`
+	Time     time.Time        `json:"time"`
+	Level    string           `json:"level"`
+	Msg      string           `json:"msg"`
+	Task     string           `json:"task_id,omitempty"`
+	Trigger  string           `json:"trigger,omitempty"`
+	Note     string           `json:"note,omitempty"`
+	Counts   map[string]int64 `json:"counts,omitempty"`
 }
 
 type logWindow struct {
@@ -45,11 +48,17 @@ func (w *logWindow) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	switch event.Msg {
-	case "ComicShelf", "启动失败", "任务队列暂不可用", "扫描解析异常，保留上次索引", "无法更新扫描状态", "资源库扫描解析完成，开始提交索引", "收到资源库扫描请求", "资源库扫描已取消", "已请求取消资源库扫描", "收到资源库扫描重试请求", "资源库扫描进度", "扫描任务续期失败", "开始扫描资源库", "无法开启扫描收尾事务", "无法锁定扫描任务队列", "无法持久化任务结果", "无法确认扫描结果，任务可能已被接管", "资源库扫描完成", "资源库扫描失败", "资源库扫描中断，等待恢复":
+	case "后台校验暂未完成", "ComicShelf", "启动失败", "任务队列暂不可用", "扫描解析异常，保留上次索引", "无法更新扫描状态", "资源库扫描解析完成，开始提交索引", "收到资源库扫描请求", "资源库扫描已取消", "已请求取消资源库扫描", "收到资源库扫描重试请求", "资源库扫描进度", "扫描任务续期失败", "开始扫描资源库", "无法开启扫描收尾事务", "无法锁定扫描任务队列", "无法持久化任务结果", "无法确认扫描结果，任务可能已被接管", "资源库扫描完成", "资源库扫描失败", "资源库扫描中断，等待恢复":
 	default:
 		return len(p), nil
 	}
-	row := logEntry{Time: event.Time, Level: event.Level, Msg: event.Msg, Counts: map[string]int64{}}
+	if event.Level != "INFO" && event.Level != "WARN" && event.Level != "ERROR" {
+		return len(p), nil
+	}
+	row := logEntry{Category: "扫描", Time: event.Time, Level: event.Level, Msg: event.Msg, Counts: map[string]int64{}}
+	if row.Msg == "ComicShelf" || row.Msg == "启动失败" {
+		row.Category = "系统"
+	}
 	if row.Msg == "ComicShelf" {
 		row.Msg = "ComicShelf 已启动"
 	}
@@ -77,12 +86,22 @@ func (w *logWindow) Write(p []byte) (int, error) {
 			row.Counts[key] = int64(n)
 		}
 	}
+	w.add(row)
+	return len(p), nil
+}
+func (w *logWindow) add(row logEntry) {
 	w.mu.Lock()
 	w.last++
 	row.ID = w.last
 	w.rows[(row.ID-1)%uint64(len(w.rows))] = row
 	w.mu.Unlock()
-	return len(p), nil
+	if w == &liveLogs {
+		select {
+		case historyQueue <- row:
+		default:
+			missedEvents.Add(1)
+		}
+	}
 }
 
 func (w *logWindow) serve(c *gin.Context) {

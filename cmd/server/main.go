@@ -123,6 +123,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	defer startHistory(pool)()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); (api{pool: pool}).runTasks(workerCtx) }()

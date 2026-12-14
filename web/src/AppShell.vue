@@ -117,6 +117,7 @@ const groups = computed(() => [
             { id: "ai", label: "AI 识别", icon: Sparkles },
             { id: "users", label: "用户与授权", icon: Users },
             { id: "sso", label: "单点登录", icon: KeyRound },
+            { id: "readers", label: "第三方阅读器", icon: Plug },
             { id: "integrations", label: "MCP与开放接口", icon: Plug },
             { id: "cache", label: "图片缓存", icon: Database },
             { id: "operations", label: "运行诊断", icon: Activity },

@@ -51,7 +51,12 @@ func (a api) opdsReaders(r *gin.Engine, login gin.HandlerFunc) {
 		if !c.IsAborted() {
 			c.Next()
 		}
-	}, a.authorize)
+	}, a.authorize, func(c *gin.Context) {
+		if c.GetBool("token") && !a.readerDevice(c, &komgaProof{}, false) {
+			return
+		}
+		c.Next()
+	})
 	a.opds(legacy)
 	g := r.Group("/opds", account)
 	for _, path := range []string{"/v1.2/catalog", "/v2/catalog", ""} {

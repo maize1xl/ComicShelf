@@ -59,6 +59,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.images.backend = backend
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	r.Use(requestEvent)
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))
 	r.SetTrustedProxies(nil)
 	r.Use(securityHeaders)
@@ -168,6 +169,9 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 		}
 	})
 	admin.GET("/operations/logs", liveLogs.serve)
+	admin.GET("/operations/logs/history", systemOnly, a.eventHistory)
+	admin.PUT("/operations/logs/history", systemOnly, a.eventHistory)
+	a.readerAdmin(admin)
 	a.libraries(admin)
 	a.mountMCP(r)
 	spec := openAPISpec(r.Routes())

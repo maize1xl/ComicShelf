@@ -261,6 +261,13 @@ func (a api) pushNext(ctx context.Context, client *http.Client) (bool, error) {
 		msg, temporary := deliverPush(ctx, client, user, ch, secret, text)
 		retry = temporary && attempts < 2
 		if msg == "" {
+			recordEvent("通知", "INFO", "渠道已接受通知")
+		} else if retry {
+			recordEvent("通知", "WARN", "发送失败，稍后重试")
+		} else {
+			recordEvent("通知", "ERROR", "通知发送失败")
+		}
+		if msg == "" {
 			msg = "渠道已接受"
 		} else if retry {
 			msg += "，稍后重试"

@@ -3,7 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import { ScrollText, Pause, Play, X } from "lucide-vue-next";
 import { request, ApiError } from "./store";
 
-type Entry = { id: number; time: string; level: string; msg: string; note?: string; task_id?: string; trigger?: string; counts?: Record<string, number> };
+type Entry = { category?:string; id: number; time: string; level: string; msg: string; note?: string; task_id?: string; trigger?: string; counts?: Record<string, number> };
 type Page = { epoch: string; last: number; reset: boolean; items: Entry[] };
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement>();
@@ -19,14 +19,22 @@ function detail(row: Entry) {
     return `${labels[key] ?? key} ${n.toLocaleString()}`;
   })].filter(Boolean).join(" · ");
 }
+const categories=['系统','扫描','登录','阅读','Komga','OPDS','PT','AI','OCR','通知']
+const historyMode=ref(false),category=ref(''),from=ref(''),to=ref(''),days=ref(14),lost=ref(0),entries=ref<Entry[]>([]),loading=ref(false),message=ref(''),criteria=ref('')
+const endpoint='operations/logs/history'
+function params(){const p=new URLSearchParams({category:category.value,level:level.value,q:query.value});if(from.value)p.set('from',new Date(from.value).toISOString());if(to.value)p.set('to',new Date(to.value).toISOString());return p.toString()}
+async function browse(older=false){if(loading.value)return;loading.value=true;message.value='';try{const p=older?criteria.value:params();const cursor=older?'&before='+entries.value.at(-1)?.id:'';const data=await request<{items:Entry[],days:number,lost:number}>(endpoint+'?'+p+cursor);if(!older)days.value=data.days;lost.value=data.lost;criteria.value=p;entries.value=data.items??[];if(!entries.value.length)message.value='没有匹配的日志'}catch(e){message.value=String(e);entries.value=[]}finally{loading.value=false}}
+async function saveDays(){try{await request(endpoint,'PUT',{days:days.value});message.value='已保存，系统每小时清理一次'}catch(e){message.value=String(e)}}
+function switchMode(){historyMode.value=!historyMode.value;if(historyMode.value)void browse();else void update()}
 const filtered = computed(() => {
+  if(historyMode.value)return entries.value;
   const word = query.value.trim().toLowerCase();
-  return logs.value.filter(row => (!level.value || level.value === row.level) && (!word || [row.msg,row.note,row.task_id,detail(row)].join(" ").toLowerCase().includes(word)));
+  return logs.value.filter(row => (!category.value||category.value===row.category)&& (!level.value || level.value === row.level) && (!word || [row.msg,row.note,row.task_id,detail(row)].join(" ").toLowerCase().includes(word)));
 });
 const clock = new Intl.DateTimeFormat("zh-CN", {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
 let epoch = "", last = 0, timer: number | undefined, busy = false, alive = true;
 async function update() {
-  if (!alive || busy || paused.value || document.hidden) return;
+  if (!alive || busy || historyMode.value || paused.value || document.hidden) return;
   busy = true;
   try {
     const data = await request<Page>(`operations/logs?epoch=${encodeURIComponent(epoch)}&after=${last}`);
@@ -54,29 +62,33 @@ onBeforeUnmount(() => { alive = false; window.clearInterval(timer); document.rem
       <div class="panel">
         <div class="bar">
           <ScrollText :size="21"/><strong id="log-title">实时日志</strong>
-          <small :class="{ live: !paused && status === '实时更新' }">{{ paused ? '已暂停' : status }}</small>
+          <small :class="{ live: !paused && status === '实时更新' }">{{ historyMode?'历史查询':paused ? '已暂停' : status }}</small>
           <button type="button" class="icon-button" aria-label="关闭实时日志" @click="dialog?.close()"><X :size="19"/></button>
         </div>
-        <div class="filters">
+        <div class="controls"><button type="button" @click="switchMode">{{historyMode?'返回实时':'历史与导出'}}</button>
+<select v-model="category" aria-label="日志分类"><option value="">全部分类</option><option v-for="item in categories" :key="item">{{item}}</option></select>
+<template v-if="historyMode"><label>从 <input type="datetime-local" v-model="from"></label><label>至 <input type="datetime-local" v-model="to"></label>
+<label>保留天数 <input type="number" min="1" max="90" v-model.number="days"></label><button @click="saveDays">保存期限</button><a :href="'/api/v1/'+endpoint+'?'+params()+'&download=1'" download>导出 JSON（最多 1 万条）</a><span v-if="lost">本进程未存入 {{lost}} 条</span><span role="status">{{message}}</span></template></div>
+<div class="filters">
           <input type="search" v-model="query" placeholder="搜索内容或任务编号" aria-label="搜索日志" />
           <select v-model="level" aria-label="日志级别"><option value="">全部级别</option><option v-for="(name,key) in levels" :key="key" :value="key">{{ name }}</option></select>
-          <button type="button" :aria-pressed="paused" @click="toggle"><component :is="paused ? Play : Pause" :size="15"/>{{ paused ? '继续' : '暂停' }}</button>
+          <button v-if="historyMode" :disabled="loading" @click="browse()">查询</button><button v-else type="button" :aria-pressed="paused" @click="toggle"><component :is="paused ? Play : Pause" :size="15"/>{{ paused ? '继续' : '暂停' }}</button>
         </div>
         <div class="entries" tabindex="0" aria-label="日志列表，最新在前">
-          <div class="empty" v-if="!filtered.length">{{ logs.length ? '没有匹配的日志' : status === '连接中' ? '正在读取日志…' : '暂无日志，开始扫描后会在这里显示' }}</div>
+          <div class="empty" v-if="!historyMode && !filtered.length">{{ logs.length ? '没有匹配的日志' : status === '连接中' ? '正在读取日志…' : '暂无日志，开始扫描后会在这里显示' }}</div>
           <div v-for="row in filtered" :key="row.id" class="entry">
             <div class="meta"><time :datetime="row.time">{{ clock.format(new Date(row.time)) }}</time><span :class="row.level">{{ levels[row.level] || row.level }}</span></div>
-            <div class="content"><b>{{ row.msg }}</b><div v-if="row.note">{{ row.note }}</div><div v-if="row.counts || row.trigger">{{ detail(row) }}</div><code v-if="row.task_id">{{ row.task_id }}</code></div>
+            <div class="content"><b>{{row.category}} · {{ row.msg }}</b><div v-if="row.note">{{ row.note }}</div><div v-if="row.counts || row.trigger">{{ detail(row) }}</div><code v-if="row.task_id">{{ row.task_id }}</code></div>
           </div>
         </div>
-        <footer>启动与扫描 · 当前进程最近 300 条 · 最新在前<span>{{ filtered.length }} 条</span></footer>
+        <footer><template v-if="historyMode"><button :disabled="loading" @click="browse()">最新一页</button><button v-if="entries.length===300" :disabled="loading" @click="browse(true)">更早记录</button></template><template v-else>当前进程最近 300 条 · 最新在前</template><span>{{ filtered.length }} 条</span></footer>
       </div>
     </dialog>
   </Teleport>
 </template>
 
 <style scoped>
-.live-logs { position: fixed; inset: 0; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--card); width: min(790px, 95vw); max-width: 95vw; max-height: 94dvh; overflow: hidden; box-shadow: 0 20px 80px #11142b35; }
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 16px 12px;font-size:13px;overflow:auto;max-height:35%;flex-shrink:0}.controls select,.controls input{width:auto;max-width:100%}.controls input[type=number]{width:72px}.controls a{color:var(--accent)}.entries{min-height:80px}.panel{overflow:auto}.live-logs { position: fixed; inset: 0; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--card); width: min(790px, 95vw); max-width: 95vw; max-height: 94dvh; overflow: hidden; box-shadow: 0 20px 80px #11142b35; }
 .live-logs::backdrop { background: rgb(12 15 38 / .43); }
 .panel { display: flex; flex-direction: column; height: min(660px, 88dvh); }
 .bar, .filters, footer, .meta { display:flex; align-items:center; gap:10px; }

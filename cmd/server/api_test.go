@@ -197,6 +197,7 @@ func TestFoundation(t *testing.T) {
 	<-workerDone
 	t.Run("book_text", func(t *testing.T) { testBookText(t, p, check) })
 	testTasks(t, p, check)
+	testHistory(t, p, check)
 	testOpenAccess(t, p, check)
 	t.Run("personal_push", func(t *testing.T) { testPersonalPush(t, p, check) })
 	testPT(t, p, check)
