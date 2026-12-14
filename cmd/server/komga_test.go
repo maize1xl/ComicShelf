@@ -137,7 +137,15 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	if !strings.Contains(get(b), `"page":2`) {
 		t.Fatal("completion not on final page")
 	}
+	call("DELETE", prog, "", pass, 204)
+	call("GET", "/api/v1/opds/sources/"+source+"/file", "", pass, 403)
+	testOPDSReader(t, call, pass, root, series, book, b)
 	exec(`DELETE FROM user_library_access WHERE user_id=$1::uuid`, user)
+	for _, suffix := range []string{"/manifest", "/cover", "/pages/0", "/progression"} {
+		call("GET", "/opds/books/"+book+suffix, "", pass, 404)
+	}
+	call("PUT", "/opds/books/"+book+"/progression", "{}", pass, 404)
+	call("GET", opdsJSON+"?series="+series, "", pass, 404)
 	for _, path := range []string{s, s + "/books", s + "/thumbnail", b, b + "/pages", b + "/pages/1", v + "libraries/" + root} {
 		call("GET", path, "", "token", 404)
 	}
@@ -147,6 +155,7 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	call("GET", me, "", "token", 401)
 	call("GET", me, "", pass, 401)
 	exec(`UPDATE users SET enabled=true,password_hash='!' WHERE id=$1::uuid`, user)
+	call("GET", opdsAtom, "", pass, 401)
 	call("GET", me, "", "cookie", 401)
 	call("GET", me, "", pass, 401)
 	data, err := os.ReadFile(filepath.Join(dir, "Book", "1.png"))

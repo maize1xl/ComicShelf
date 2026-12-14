@@ -76,8 +76,12 @@ func (a api) coverHandler() gin.HandlerFunc {
 		if reading {
 			spec = scanner.Spec{Width: int(settings.PageWidth), Height: 8192, Quality: int(settings.PageQuality)}
 		}
+		jpegPage := strings.HasPrefix(c.FullPath(), "/opds/")
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
 		etag := `"` + key + `"`
+		if jpegPage {
+			etag = `"jpeg1-` + key + `"`
+		}
 		c.Header("ETag", etag)
 		c.Header("Cache-Control", "private, no-cache")
 		c.Header("Vary", "Authorization, Cookie")
@@ -103,6 +107,10 @@ func (a api) coverHandler() gin.HandlerFunc {
 			return
 		}
 		c.Header("X-Image-Cache", hit)
+		if jpegPage {
+			opdsJPEG(c, data)
+			return
+		}
 		c.Data(200, "image/webp", data)
 	}
 }

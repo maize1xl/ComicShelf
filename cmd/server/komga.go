@@ -67,7 +67,7 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32768)
 		deny := func() {
-			c.Header("WWW-Authenticate", `Basic realm="ComicShelf Komga", charset="UTF-8"`)
+			c.Header("WWW-Authenticate", `Basic realm="ComicShelf Readers", charset="UTF-8"`)
 			fail(c, 401, "账号或密码无效")
 		}
 		token := c.GetHeader("X-Auth-Token")
@@ -140,9 +140,11 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 		c.Next()
 	}
 }
-func (a api) komga(r *gin.Engine) {
+func (a api) readerProtocols(r *gin.Engine) {
 	k := &komgaAuth{secret: []byte(rand.Text()), proofs: make(map[string]komgaProof), limit: rate.NewLimiter(2, 16)}
-	g := r.Group("/komga", k.authenticate(a))
+	login := k.authenticate(a)
+	a.opdsReaders(r, login)
+	g := r.Group("/komga", login)
 	v := g.Group("/api/v1")
 	me := func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)

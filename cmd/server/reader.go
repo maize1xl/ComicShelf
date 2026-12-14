@@ -200,6 +200,9 @@ func (a api) persistProgress(c *gin.Context, id string, p progress, success int)
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
 		return
 	}
+	if success == 0 {
+		return
+	} // The OPDS handler returns a progression document.
 	if success == 204 {
 		c.Status(204)
 		return

@@ -62,7 +62,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))
 	r.SetTrustedProxies(nil)
 	r.Use(securityHeaders)
-	a.komga(r)
+	a.readerProtocols(r)
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
 	r.Group("/assets", assetHeaders(assets)).StaticFS("", http.FS(assets))
@@ -129,7 +129,6 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.followRoutes(admin)
 	a.cacheManagement(admin)
 	a.operations(admin)
-	a.opds(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)
