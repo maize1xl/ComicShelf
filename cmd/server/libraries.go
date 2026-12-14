@@ -117,48 +117,67 @@ func (a api) addRoot(c *gin.Context) {
 	}
 	c.Status(204)
 }
-func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string) {
+func scanAccessNote(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "权限不足，请检查容器用户的目录遍历和文件读取权限"
+	case errors.Is(err, fs.ErrNotExist):
+		return "目录或文件不存在，请检查挂载及扫描期间的文件变动"
+	default:
+		return "目录不可用，请检查挂载状态和存储连接"
+	}
+}
+
+func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string, progress *scanProgress, log *slog.Logger) {
 	status := "failed"
+	note := "扫描中断，保留上次索引"
 	defer func() {
 		if recover() != nil {
-			slog.Error("扫描解析异常")
+			note = "扫描解析异常，保留上次索引"
+			log.Error(note)
 		}
 		if status == "ready" {
 			return
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
-			status = "cancelled"
+			status, note = "cancelled", "扫描中断或已取消，保留上次索引"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			note = "扫描超时，保留上次索引"
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := a.pool.Exec(ctx, `UPDATE library_roots SET status=$3,scan_note=CASE $3 WHEN 'offline' THEN '目录离线或权限不足' WHEN 'empty' THEN '空目录，保留上次索引' WHEN 'cancelled' THEN '扫描已取消' ELSE '解析中断或超出预算，保留上次索引' END WHERE id=$1 AND scan_id=$2::text::uuid`, id, token, status)
+		_, err := a.pool.Exec(ctx, `UPDATE library_roots SET status=$3,scan_note=$4 WHERE id=$1 AND scan_id=$2::text::uuid`, id, token, status, note)
 		if err != nil {
-			slog.Error("无法更新扫描状态")
+			log.Error("无法更新扫描状态", "note", note)
 		}
 	}()
 	// The request is detached. The scan owns its cancellation and deadline.
 	if canonical, e := scanner.Canonical(dir); e != nil || canonical != dir {
-		status = "offline"
+		status, note = "offline", scanAccessNote(e)
 		return
 	}
 	prior, e := a.previous(ctx, id)
 	if e != nil {
+		note = "读取已有索引失败，请检查数据库连接"
 		return
 	}
-	items, e := scanner.Index(ctx, dir, prior, true)
+	items, e := scanner.IndexWithProgress(ctx, dir, prior, true, progress.update)
 	if e != nil {
 		var pathErr *os.PathError
 		if errors.As(e, &pathErr) || errors.Is(e, fs.ErrPermission) {
-			status = "offline"
+			status, note = "offline", scanAccessNote(e)
+		} else {
+			note = "解析中断或超出预算，保留上次索引"
 		}
 		return
 	}
 	if len(items) == 0 {
-		status = "empty"
+		status, note = "empty", "未发现支持的漫画文件，保留上次索引"
 		return
 	}
+	log.Info("资源库扫描解析完成，开始提交索引", "sources", len(items))
 	if e = a.storeScan(ctx, id, token, items); e != nil {
-		slog.Error("扫描事务未提交", "scan", token)
+		note = "索引提交失败，保留上次索引"
 		return
 	}
 	status = "ready"

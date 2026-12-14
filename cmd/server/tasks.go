@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,6 +72,7 @@ func (a api) enqueueScan(c *gin.Context) {
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
 		return
 	}
+	slog.Info("收到资源库扫描请求", "task_id", id, "root_id", c.Param("id"), "state", state, "created", created)
 	c.JSON(202, gin.H{"task_id": id, "status": state, "created": created})
 }
 func (a api) cancelTask(c *gin.Context, byRoot bool) {
@@ -99,6 +101,11 @@ func (a api) cancelTask(c *gin.Context, byRoot bool) {
 	_, e = tx.Exec(ctx, `UPDATE scan_tasks SET cancel_requested=true,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,finished_at=CASE WHEN state='queued' THEN now() ELSE finished_at END,note='已请求取消，原索引保留' WHERE id=$1::uuid`, id)
 	if failed(c, e) || failed(c, audit(ctx, tx, c.MustGet("admin").(db.AdminRow).ID, "task.cancel", id)) || failed(c, tx.Commit(ctx)) {
 		return
+	}
+	if state == "queued" {
+		slog.Info("资源库扫描已取消", "task_id", id, "state", "cancelled", "previous_state", state)
+	} else {
+		slog.Info("已请求取消资源库扫描", "task_id", id, "previous_state", state)
 	}
 	c.Status(202)
 }
@@ -136,6 +143,7 @@ func (a api) tasks(g *gin.RouterGroup) {
 		if failed(c, e) || failed(c, tx.Commit(ctx)) {
 			return
 		}
+		slog.Info("收到资源库扫描重试请求", "task_id", id, "root_id", root, "created", created)
 		c.JSON(202, gin.H{"task_id": id, "created": created})
 	})
 	g.GET("/schedules", a.listSchedules)
@@ -260,8 +268,9 @@ func (a api) saveSchedule(c *gin.Context) {
 }
 
 type scanClaim struct {
-	ID, Token, Path string
-	Root            pgtype.UUID
+	ID, Token, Path, Trigger string
+	Attempt                  int
+	Root                     pgtype.UUID
 }
 
 // Recovery revokes the root fencing token before any replacement can start.
@@ -340,7 +349,7 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 		return nil, tx.Commit(ctx)
 	}
 	j := &scanClaim{}
-	e = tx.QueryRow(ctx, `UPDATE scan_tasks SET state='running',attempt=attempt+1,started_at=now(),finished_at=NULL,lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',note='正在只读扫描，完成后一次性提交索引' WHERE id=(SELECT id FROM scan_tasks WHERE state='queued' ORDER BY created_at,id LIMIT 1) RETURNING id::text,root_id,lease_token::text`).Scan(&j.ID, &j.Root, &j.Token)
+	e = tx.QueryRow(ctx, `UPDATE scan_tasks SET state='running',attempt=attempt+1,started_at=now(),finished_at=NULL,lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',note='正在只读扫描，完成后一次性提交索引' WHERE id=(SELECT id FROM scan_tasks WHERE state='queued' ORDER BY created_at,id LIMIT 1) RETURNING id::text,root_id,lease_token::text,trigger,attempt`).Scan(&j.ID, &j.Root, &j.Token, &j.Trigger, &j.Attempt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
@@ -356,7 +365,44 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 	}
 	return j, tx.Commit(ctx)
 }
+
+type scanProgress struct {
+	files, sources atomic.Int64
+}
+
+func (p *scanProgress) update(files, sources int) {
+	p.files.Store(int64(files))
+	p.sources.Store(int64(sources))
+}
+
+func (a api) refreshScan(ctx context.Context, j *scanClaim, p *scanProgress, log *slog.Logger, elapsed time.Duration, report bool) bool {
+	files, sources := p.files.Load(), p.sources.Load()
+	if report {
+		log.Info("资源库扫描进度", "files", files, "sources", sources, "elapsed_ms", elapsed.Milliseconds())
+	}
+	note := fmt.Sprintf("已检查 %d 个文件，已解析 %d 个来源，耗时 %d 秒", files, sources, int(elapsed.Seconds()))
+	h, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	tag, err := a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds',note=$3 WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, j.ID, j.Token, note)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
+		// The index transaction holds the task row until commit. It checks the lease again before publishing.
+		if errors.Is(h.Err(), context.DeadlineExceeded) {
+			return true
+		}
+		log.Warn("扫描任务续期失败")
+		return false
+	}
+	return tag.RowsAffected() == 1
+}
+
 func (a api) executeScan(parent context.Context, j *scanClaim) {
+	start := time.Now()
+	log := slog.With("task_id", j.ID, "root_id", j.Root.String(), "trigger", j.Trigger, "attempt", j.Attempt)
+	log.Info("开始扫描资源库")
+	var progress scanProgress
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	done := make(chan struct{})
@@ -364,35 +410,36 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 		defer close(done)
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
+		nextLog := start.Add(10 * time.Second)
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
-				h, stop := context.WithTimeout(ctx, 3*time.Second)
-				var valid bool
-				e := a.pool.QueryRow(h, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() AND lease_token=$2::uuid FROM scan_tasks WHERE id=$1::uuid`, j.ID, j.Token).Scan(&valid)
-				if e != nil || !valid {
-					stop()
+			case now := <-tick.C:
+				if !a.refreshScan(ctx, j, &progress, log, now.Sub(start), !now.Before(nextLog)) {
 					cancel()
 					return
 				}
-				_, _ = a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds' WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND lease_until>clock_timestamp()`, j.ID, j.Token)
-				stop()
+				if !now.Before(nextLog) {
+					nextLog = now.Add(10 * time.Second)
+				}
 			}
 		}
 	}()
-	a.runScan(ctx, j.Root, j.Token, j.Path)
+	a.runScan(ctx, j.Root, j.Token, j.Path, &progress, log)
 	cancel()
 	<-done
 	finish, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
+	log = log.With("elapsed_ms", time.Since(start).Milliseconds(), "files", progress.files.Load())
 	tx, e := a.pool.Begin(finish)
 	if e != nil {
+		log.Error("无法开启扫描收尾事务")
 		return
 	}
 	defer tx.Rollback(finish)
 	if taskLock(finish, tx) != nil {
+		log.Error("无法锁定扫描任务队列")
 		return
 	}
 	if parent.Err() != nil {
@@ -407,7 +454,26 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 		e = tx.Commit(finish)
 	}
 	if e != nil {
-		slog.Error("无法持久化任务结果")
+		log.Error("无法持久化任务结果")
+		return
+	}
+	// Read the committed outcome so cancellation, recovery and commit races are logged correctly.
+	var state, note string
+	var result map[string]any
+	if err := a.pool.QueryRow(finish, `SELECT state,note,result FROM scan_tasks WHERE id=$1::uuid AND lease_token=$2::uuid`, j.ID, j.Token).Scan(&state, &note, &result); err != nil {
+		log.Warn("无法确认扫描结果，任务可能已被接管")
+		return
+	}
+	log = log.With("state", state, "note", note, "result", result)
+	switch state {
+	case "succeeded":
+		log.Info("资源库扫描完成")
+	case "cancelled":
+		log.Info("资源库扫描已取消")
+	case "failed":
+		log.Warn("资源库扫描失败")
+	default:
+		log.Warn("资源库扫描中断，等待恢复")
 	}
 }
 func (a api) runTasks(ctx context.Context) {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -34,7 +36,7 @@ func testMissingSources(t *testing.T, p *pgxpool.Pool, check func(string, string
 	check("POST", "/api/v1/libraries", string(data), 204)
 	var root string
 	must(p.QueryRow(ctx, `SELECT id::text FROM library_roots WHERE root_path=$1`, rootPath).Scan(&root))
-	scan := func(query, want string) {
+	scan := func(query, want string) string {
 		t.Helper()
 		check("POST", "/api/v1/libraries/"+root+"/scan"+query, "{}", 202)
 		j, err := a.claimScan(ctx)
@@ -42,14 +44,38 @@ func testMissingSources(t *testing.T, p *pgxpool.Pool, check func(string, string
 		if j == nil || j.Path != rootPath {
 			t.Fatal("unexpected scan")
 		}
+		var logs bytes.Buffer
+		previous := slog.Default()
+		defer slog.SetDefault(previous)
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 		a.executeScan(ctx, j)
+		encoded, _ := json.Marshal(rootPath)
+		if strings.Contains(logs.String(), j.Token) || strings.Contains(logs.String(), "SyncFixture") || strings.Contains(logs.String(), "1.jpg") || bytes.Contains(logs.Bytes(), encoded[1:len(encoded)-1]) {
+			t.Fatal("private scan data in logs")
+		}
+		if want == "empty" && (!strings.Contains(logs.String(), "资源库扫描失败") || !strings.Contains(logs.String(), "未发现支持的漫画文件")) {
+			t.Fatal("missing empty reason")
+		}
+		if want == "offline" && (!strings.Contains(logs.String(), "资源库扫描失败") || !strings.Contains(logs.String(), "不存在")) {
+			t.Fatal("missing offline reason")
+		}
 		var status string
 		must(p.QueryRow(ctx, `SELECT status FROM library_roots WHERE id=$1::uuid`, root).Scan(&status))
 		if status != want {
 			t.Fatal(status, want)
 		}
+		return logs.String()
 	}
-	scan("", "ready")
+	missing := filepath.Join(dir, "unmounted")
+	must(os.Rename(rootPath, missing))
+	scan("", "offline")
+	must(os.Rename(missing, rootPath))
+	first := scan("", "ready")
+	for _, field := range []string{`"files":4`, `"sources":2`, `"pages":4`} {
+		if !strings.Contains(first, field) {
+			t.Fatalf("incorrect scan counts, expected %s", field)
+		}
+	}
 	var series, book, source string
 	var version int64
 	must(p.QueryRow(ctx, `SELECT e.series_id::text,s.book_id::text,s.id::text,s.media_version FROM sources s JOIN shelf_books b ON b.id=s.book_id JOIN shelf_editions e ON e.id=b.edition_id WHERE s.root_id=$1::uuid AND s.relative_path='SyncFixture'`, root).Scan(&series, &book, &source, &version))

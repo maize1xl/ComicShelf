@@ -117,6 +117,12 @@ func Canonical(dir string) (string, error) {
 }
 func Scan(ctx context.Context, dir string) ([]Item, error) { return Index(ctx, dir, nil, false) }
 func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool) ([]Item, error) {
+	return IndexWithProgress(ctx, dir, prior, hashing, nil)
+}
+
+// IndexWithProgress reports counts only, without exposing source paths.
+func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, hashing bool, report func(files, sources int)) ([]Item, error) {
+	files := 0
 	stamps := map[string]string{}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -155,6 +161,10 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 		}
 		if info.Size() == 0 || !info.Mode().IsRegular() {
 			return nil
+		}
+		files++
+		if report != nil {
+			report(files, len(items))
 		}
 		budget -= len(p) + 128
 		if budget < 0 {
@@ -198,6 +208,9 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 			return errors.New("index too large")
 		}
 		items = append(items, item)
+		if report != nil {
+			report(files, len(items))
+		}
 		return nil
 	})
 	if err != nil {
@@ -227,6 +240,9 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 			v.Issue = "单张图片，待复核"
 		}
 		items = append(items, v)
+		if report != nil {
+			report(files, len(items))
+		}
 	}
 	if after, e := os.Stat(dir); e != nil || !os.SameFile(before, after) {
 		return nil, errors.New("root changed during hashing")
