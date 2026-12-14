@@ -1,14 +1,29 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"io/fs"
+	"log/slog"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestScanAccessNote(t *testing.T) {
+	for err, want := range map[error]string{fs.ErrPermission: "权限不足", fs.ErrNotExist: "不存在", fs.ErrInvalid: "挂载状态"} {
+		note := scanAccessNote(&os.PathError{Op: "open", Path: "private.cbz", Err: err})
+		if !strings.Contains(note, want) || strings.Contains(note, "private") {
+			t.Fatal("unsafe or incorrect reason")
+		}
+	}
+}
 
 func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string, int) *httptest.ResponseRecorder) {
 	t.Helper()
@@ -20,6 +35,8 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 			t.Fatal(e)
 		}
 	}
+	_, cfgErr := p.Exec(ctx, `UPDATE nas_settings SET scan=scan||'{"mode":"standard","wait":0}'::jsonb`)
+	must(cfgErr)
 	var root, other string
 	must(p.QueryRow(ctx, `SELECT root_id::text FROM sources WHERE relative_path='Book'`).Scan(&root))
 	must(p.QueryRow(ctx, `SELECT id::text FROM library_roots WHERE id<>$1::uuid LIMIT 1`, root).Scan(&other))
@@ -39,6 +56,11 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	if enqueue(root) != id {
 		t.Fatal("dedup failed")
 	}
+	check("POST", "/api/v1/tasks/"+id+"/pause", "{}", 204)
+	if j, err := a.claimScan(ctx); err != nil || j != nil {
+		t.Fatal("paused job claimed", err)
+	}
+	check("POST", "/api/v1/tasks/"+id+"/resume", "{}", 204)
 	id2 := enqueue(other)
 	check("POST", "/api/v1/tasks/"+id2+"/cancel", "{}", 202)
 	if state(id2) != "cancelled" {
@@ -63,17 +85,45 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	if job == nil || job.Token == old.Token {
 		t.Fatal("lease not fenced")
 	}
-	if a.storeScan(ctx, old.Root, old.Token, nil) == nil {
+	if a.storeScan(ctx, old.Root, old.Token, 1) == nil {
 		t.Fatal("stale worker committed")
 	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	previous := slog.Default()
+	defer slog.SetDefault(previous)
+	slog.SetDefault(logger)
+	var progress scanProgress
+	progress.update(12, 3, 8)
+	if !a.refreshScan(ctx, job, &progress, logger, 10*time.Second, true) || !strings.Contains(logs.String(), `"elapsed_ms":10000`) {
+		t.Fatal("progress log missing")
+	}
+	if body := check("GET", "/api/v1/tasks?state=running&root="+root, "", 200).Body.String(); !strings.Contains(body, "已检查 12 个文件，已解析 3 个来源，耗时 10 秒") {
+		t.Fatal("progress missing from task API")
+	}
+	for _, url := range []string{"/api/v1/tasks?state=running", "/api/v1/libraries"} {
+		body := check("GET", url, "", 200).Body.String()
+		for _, field := range []string{`"processed":3`, `"total_sources":8`, `"files":12`, `"elapsed_seconds":10`} {
+			if !strings.Contains(body, field) {
+				t.Fatalf("%s missing %s", url, field)
+			}
+		}
+	}
 	check("POST", "/api/v1/tasks/"+id+"/cancel", "{}", 202)
-	if a.storeScan(ctx, job.Root, job.Token, nil) == nil {
+	if a.refreshScan(ctx, job, &progress, logger, 11*time.Second, false) {
+		t.Fatal("renewed a cancelled task")
+	}
+	if a.storeScan(ctx, job.Root, job.Token, 1) == nil {
 		t.Fatal("cancelled worker committed")
 	}
 	a.executeScan(ctx, job)
 	if state(id) != "cancelled" {
 		t.Fatal("running cancel")
 	}
+	if !strings.Contains(logs.String(), "资源库扫描已取消") || strings.Contains(logs.String(), "资源库扫描完成") || strings.Contains(logs.String(), job.Token) {
+		t.Fatal("incorrect cancellation log")
+	}
+	logs.Reset()
 	var retried struct {
 		ID string `json:"task_id"`
 	}
@@ -86,6 +136,12 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	a.executeScan(ctx, job)
 	if state(job.ID) != "succeeded" {
 		t.Fatal("successful job result", state(job.ID))
+	}
+	slog.SetDefault(previous)
+	for _, field := range []string{"开始扫描资源库", "开始提交索引", "资源库扫描完成", job.ID, root, `"trigger":"retry"`, `"pages":`, `"reused":`, `"issues":`} {
+		if !strings.Contains(logs.String(), field) {
+			t.Fatalf("missing scan log field %s", field)
+		}
 	}
 	check("POST", "/api/v1/tasks/"+job.ID+"/retry", "{}", 409)
 	check("PUT", "/api/v1/schedules/"+root, `{"enabled":true,"interval_minutes":1,"revision":0}`, 400)
@@ -174,12 +230,14 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 		t.Fatal("scheduled execution")
 	}
 	check("PUT", "/api/v1/schedules/"+root, `{"enabled":false,"interval_minutes":60,"revision":3}`, 204)
+	t.Run("scan_batches", func(t *testing.T) { testScanBatches(t, p, check) })
 	t.Run("missing_sources", func(t *testing.T) { testMissingSources(t, p, check) })
 	t.Run("watch", func(t *testing.T) { testWatch(t, p, check) })
 	enqueue(root) // Intentionally leave a queued job to verify persistence after reopening the pool.
 	check("GET", "/api/v1/security/events?kind=tasks", "", 200)
 	check("GET", "/api/v1/security/events?before=bad", "", 400)
 	check("GET", "/api/v1/management", "", 200)
+	check("GET", "/api/v1/operations/logs", "", 200)
 	check("GET", "/api/v1/tasks?state=failed&page=1", "", 200)
 	check("GET", "/api/v1/tasks?state=invalid", "", 400)
 	check("GET", "/api/v1/tasks?root=bad", "", 400)

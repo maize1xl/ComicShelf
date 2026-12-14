@@ -59,9 +59,11 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.images.backend = backend
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	r.Use(requestEvent)
 	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { fail(c, 500, "请求处理失败") }))
 	r.SetTrustedProxies(nil)
 	r.Use(securityHeaders)
+	a.readerProtocols(r)
 	dist, _ := fs.Sub(comicshelf.Assets, "web/dist")
 	assets, _ := fs.Sub(dist, "assets")
 	r.Group("/assets", assetHeaders(assets)).StaticFS("", http.FS(assets))
@@ -128,7 +130,6 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 	a.followRoutes(admin)
 	a.cacheManagement(admin)
 	a.operations(admin)
-	a.opds(admin)
 	a.oidcAdmin(admin)
 	admin.GET("/me", func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)
@@ -167,6 +168,10 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 			c.JSON(200, h)
 		}
 	})
+	admin.GET("/operations/logs", liveLogs.serve)
+	admin.GET("/operations/logs/history", systemOnly, a.eventHistory)
+	admin.PUT("/operations/logs/history", systemOnly, a.eventHistory)
+	a.readerAdmin(admin)
 	a.libraries(admin)
 	a.mountMCP(r)
 	spec := openAPISpec(r.Routes())

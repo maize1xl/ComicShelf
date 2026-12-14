@@ -76,11 +76,21 @@ func (a api) coverHandler() gin.HandlerFunc {
 		if reading {
 			spec = scanner.Spec{Width: int(settings.PageWidth), Height: 8192, Quality: int(settings.PageQuality)}
 		}
+		if reading {
+			readingUntil.Store(time.Now().Unix() + 20)
+		}
+		jpegPage := strings.HasPrefix(c.FullPath(), "/opds/") || strings.HasPrefix(c.FullPath(), "/komga/") && (c.Query("convert") == "jpeg" || c.Query("convert") == "jpg")
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
 		etag := `"` + key + `"`
+		if jpegPage {
+			etag = `"jpeg1-` + key + `"`
+		}
 		c.Header("ETag", etag)
 		c.Header("Cache-Control", "private, no-cache")
 		c.Header("Vary", "Authorization, Cookie")
+		if strings.HasPrefix(c.FullPath(), "/komga/") {
+			c.Header("Vary", "Authorization, Cookie, X-Auth-Token")
+		}
 		for _, candidate := range strings.Split(c.GetHeader("If-None-Match"), ",") {
 			candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
 			if candidate == etag || candidate == "*" {
@@ -100,6 +110,10 @@ func (a api) coverHandler() gin.HandlerFunc {
 			return
 		}
 		c.Header("X-Image-Cache", hit)
+		if jpegPage {
+			opdsJPEG(c, data)
+			return
+		}
 		c.Data(200, "image/webp", data)
 	}
 }

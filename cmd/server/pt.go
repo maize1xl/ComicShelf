@@ -653,6 +653,7 @@ func ptProcessDownload(ctx context.Context, conn *pgxpool.Conn, s ptConfig, id s
 	if e != nil {
 		return e
 	}
+	recordEvent("PT", "INFO", "下载入库请求扫描")
 	_, e = tx.Exec(ctx, `UPDATE pt_downloads SET state='imported',import_state='scanning',content_relative=$3,scan_task_id=$2::uuid,note='正在等待只读扫描结果',updated_at=now() WHERE id=$1::uuid`, id, task, relative)
 	if e != nil {
 		return e
@@ -722,7 +723,11 @@ func (a api) ptTick(parent context.Context) {
 	var feed string
 	e = conn.QueryRow(ctx, `SELECT f.id::text FROM pt_feeds f LEFT JOIN pt_sites s ON s.id=f.site_id WHERE f.enabled AND (f.site_id IS NULL OR s.enabled) AND f.next_run_at<=now() ORDER BY f.next_run_at LIMIT 1`).Scan(&feed)
 	if e == nil {
-		_, _ = ptRefresh(ctx, conn, feed)
+		if _, err := ptRefresh(ctx, conn, feed); err != nil {
+			recordEvent("PT", "WARN", "订阅刷新失败")
+		} else {
+			recordEvent("PT", "INFO", "订阅刷新完成")
+		}
 	}
 	rows, e := conn.Query(ctx, `SELECT id::text FROM pt_downloads WHERE state IN('pending','submitted','uncertain','completed') OR (state='imported' AND import_state='scanning') ORDER BY updated_at LIMIT 5`)
 	if e != nil {
@@ -737,6 +742,7 @@ func (a api) ptTick(parent context.Context) {
 			return
 		}
 		if e := ptProcessDownload(ctx, conn, s, id); e != nil && ctx.Err() == nil {
+			recordEvent("PT", "WARN", "下载同步失败")
 			_, _ = conn.Exec(ctx, `UPDATE pt_downloads SET note=$2,updated_at=now() WHERE id=$1::uuid`, id, "同步失败，请检查下载器连接与路径配置")
 		}
 	}

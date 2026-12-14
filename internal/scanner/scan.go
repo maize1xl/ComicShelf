@@ -117,6 +117,42 @@ func Canonical(dir string) (string, error) {
 }
 func Scan(ctx context.Context, dir string) ([]Item, error) { return Index(ctx, dir, nil, false) }
 func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool) ([]Item, error) {
+	return index(ctx, dir, prior, hashing, nil, nil)
+}
+
+// BatchStore persists complete batches independently of the published shelf.
+type BatchStore interface {
+	Load(context.Context, []string) (map[string]Item, error)
+	Save(context.Context, []Item) error
+	ReadBytes(int)
+}
+
+type BatchOptions struct {
+	Quick, Deep bool
+	Count       int
+	Bytes       int64
+	Volume      func(int64, int64)
+	Throttle    func(context.Context, int) error
+	Verified    func()
+}
+type batchOptionsKey struct{}
+
+func WithBatchOptions(ctx context.Context, o BatchOptions) context.Context {
+	return context.WithValue(ctx, batchOptionsKey{}, o)
+}
+func IndexBatches(ctx context.Context, dir string, store BatchStore, report func(files, sources, total int)) error {
+	_, err := index(ctx, dir, nil, true, store, report)
+	return err
+}
+
+func index(ctx context.Context, dir string, prior map[string]Item, hashing bool, store BatchStore, report func(files, sources, total int)) ([]Item, error) {
+	// Collect candidates during the existing walk so the denominator needs no second NAS traversal.
+	type candidate struct {
+		path, sig string
+		size      int64
+	}
+	var pending []candidate
+	files, total := 0, 0
 	stamps := map[string]string{}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -129,6 +165,7 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 	}
 	var items []Item
 	folders := map[string][]string{}
+	folderBytes := map[string]int64{}
 	budget := 128 << 20
 	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -156,6 +193,10 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 		if info.Size() == 0 || !info.Mode().IsRegular() {
 			return nil
 		}
+		files++
+		if report != nil {
+			report(files, len(items), total)
+		}
 		budget -= len(p) + 128
 		if budget < 0 {
 			return errors.New("index too large")
@@ -163,16 +204,43 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 		if imageFile(p) {
 			stamps[p] = stamp(info)
 			parent := path.Dir(p)
+			folderBytes[parent] += info.Size()
 			folders[parent] = append(folders[parent], path.Base(p))
 			return nil
 		}
 		if !WatchFile(p) {
 			return nil
 		}
+		pending = append(pending, candidate{p, stamp(info), info.Size()})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Stat(dir)
+	if err != nil || !os.SameFile(before, after) {
+		return nil, errors.New("root changed")
+	}
+	total = len(pending) + len(folders)
+	if report != nil {
+		report(files, 0, total)
+	}
+	o, _ := ctx.Value(batchOptionsKey{}).(BatchOptions)
+	if o.Count < 1 {
+		o.Count = 32
+	}
+	if o.Bytes < 1 {
+		o.Bytes = 1 << 30
+	}
+	if o.Quick {
+		hashing = false
+	}
+	reader := hashReader{store: store}
+	parse := func(c candidate) error {
+		p, sig := c.path, c.sig
 		old := prior[p]
-		sig := stamp(info)
 		item := old
-		if old.Stamp == sig && old.Digest != "" && old.Issue == "" {
+		if !o.Deep && old.Stamp == sig && (old.Digest != "" || o.Quick) && old.Issue == "" {
 			item.Reused = true
 		} else {
 			f, err := root.Open(filepath.FromSlash(p))
@@ -180,12 +248,12 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 				return err
 			}
 			defer f.Close()
-			item = inspect(ctx, f, p, info.Size(), old.Encoding)
+			item = inspect(ctx, f, p, c.size, old.Encoding)
 			item.Encoding = old.Encoding
 			item.Stamp = sig
 			if hashing {
 				h := sha256.New()
-				if e := hashFile(ctx, f, h, sig); e != nil {
+				if e := reader.hashFile(ctx, f, h, sig); e != nil {
 					return e
 				}
 				item.Digest = fmt.Sprintf("%x", h.Sum(nil))
@@ -199,15 +267,8 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 		}
 		items = append(items, item)
 		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	after, err := os.Stat(dir)
-	if err != nil || !os.SameFile(before, after) {
-		return nil, errors.New("root changed")
-	}
-	for p, names := range folders {
+	parseFolder := func(p string, names []string) error {
 		slices.SortStableFunc(names, Natural)
 		v := Item{Path: p, Format: "IMAGES", Entries: names, Count: len(names)}
 		h := sha256.New()
@@ -215,18 +276,107 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 			fmt.Fprintf(h, "%d:%s:%s;", len(n), n, stamps[path.Join(p, n)])
 		}
 		v.Stamp = fmt.Sprintf("%x", h.Sum(nil))
-		if old := prior[p]; old.Stamp == v.Stamp && old.Digest != "" {
+		if old := prior[p]; !o.Deep && old.Stamp == v.Stamp && (old.Digest != "" || o.Quick) {
 			v.Digest = old.Digest
 			v.Reused = true
 		} else if hashing {
-			if err := folderHash(ctx, root, &v, stamps); err != nil {
-				return nil, err
+			if err := reader.folderHash(ctx, root, &v, stamps); err != nil {
+				return err
 			}
 		}
 		if v.Count == 1 {
 			v.Issue = "单张图片，待复核"
 		}
 		items = append(items, v)
+		return nil
+	}
+	for p, size := range folderBytes {
+		pending = append(pending, candidate{path: p, size: size})
+	}
+	var volume, processed int64
+	for _, v := range pending {
+		volume += v.size
+	}
+	if o.Volume != nil {
+		o.Volume(volume, 0)
+	}
+	// Keep result metadata bounded per batch. A single large source stays intact.
+	for first := 0; first < total; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		paths := make([]string, 0, 32)
+		var size int64
+		for _, c := range pending[first:] {
+			if len(paths) == o.Count || len(paths) > 0 && c.size > o.Bytes-size {
+				break
+			}
+			paths = append(paths, c.path)
+			size += c.size
+		}
+		if store != nil {
+			prior, err = store.Load(ctx, paths)
+			if err != nil {
+				return nil, err
+			}
+			budget = 128 << 20
+		}
+		for i, p := range paths {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if names, ok := folders[p]; ok {
+				err = parseFolder(p, names)
+			} else {
+				err = parse(pending[first+i])
+			}
+			if err != nil {
+				return nil, err
+			}
+			v := &items[len(items)-1]
+			if o.Deep && v.Issue == "" {
+				for page := 0; page < v.Count; page++ {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					var issue error
+					if v.Format == "EPUB" {
+						_, issue = ReadDocument(dir, v.Path, v.Entries[page])
+					} else {
+						entry := fmt.Sprint(page + 1)
+						if v.Format != "PDF" {
+							entry = v.Entries[page]
+						}
+						_, issue = RenderWithEncoding(ctx, dir, v.Path, v.Format, entry, Spec{360, 540, 85}, v.Encoding)
+					}
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					if issue != nil {
+						v.Issue = fmt.Sprintf("第 %d 页读取或渲染失败，请复核文件和渲染环境", page+1)
+						break
+					}
+					if o.Verified != nil {
+						o.Verified()
+					}
+				}
+			}
+			processed += pending[first+i].size
+			if o.Volume != nil {
+				o.Volume(volume, processed)
+			}
+			if report != nil {
+				report(files, first+i+1, total)
+			}
+		}
+		if store != nil {
+			if err := store.Save(ctx, items); err != nil {
+				return nil, err
+			}
+			items = nil
+			prior = nil
+		}
+		first += len(paths)
 	}
 	if after, e := os.Stat(dir); e != nil || !os.SameFile(before, after) {
 		return nil, errors.New("root changed during hashing")

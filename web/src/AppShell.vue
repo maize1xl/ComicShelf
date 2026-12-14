@@ -33,7 +33,9 @@ import {
 } from "lucide-vue-next";
 import { version } from "../package.json";
 import { request, useAdmin } from "./store";
-import { Bell } from "lucide-vue-next";
+import { Bell, ScrollText } from "lucide-vue-next";
+import LiveLogs from "./LiveLogs.vue";
+const showLogs = ref(false);
 import { onMounted } from "vue";
 const unread = ref(0);
 let noticeTimer: number | undefined;
@@ -115,6 +117,7 @@ const groups = computed(() => [
             { id: "ai", label: "AI 识别", icon: Sparkles },
             { id: "users", label: "用户与授权", icon: Users },
             { id: "sso", label: "单点登录", icon: KeyRound },
+            { id: "readers", label: "第三方阅读器", icon: Plug },
             { id: "integrations", label: "MCP与开放接口", icon: Plug },
             { id: "cache", label: "图片缓存", icon: Database },
             { id: "operations", label: "运行诊断", icon: Activity },
@@ -384,6 +387,9 @@ onBeforeUnmount(() => {
       </button>
     </form>
     <div class="topbar-actions">
+      <button v-if="admin.isAdmin" class="icon-button" type="button" title="实时日志" aria-label="实时日志" aria-haspopup="dialog" @click="showLogs = true">
+        <ScrollText :size="20" />
+      </button>
       <button
         class="icon-button notice-link"
         :aria-label="`通知，${unread} 条未读`"
@@ -432,6 +438,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
   </header>
+  <LiveLogs v-if="showLogs && admin.isAdmin" @close="showLogs = false" />
   <div
     v-if="supportsPopover"
     id="profile-menu"
@@ -647,6 +654,13 @@ onBeforeUnmount(() => {
 }
 .topbar-search .icon-button {
   flex: none;
+}
+.topbar-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-actions { flex-shrink: 0; }
+@media (max-width: 400px) {
+  .app-topbar { gap: 4px; padding-inline: 8px; }
+  .topbar-actions .icon-button { width: 34px; }
+  .topbar-account > svg { display: none; }
 }
 @media (max-width: 900px) {
   .topbar-search {

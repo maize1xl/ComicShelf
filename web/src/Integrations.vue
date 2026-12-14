@@ -12,8 +12,7 @@ const admin = useAdmin(),
   error = ref(""),
   notice = ref("");
 const mcpURL = location.origin + "/mcp",
-  specURL = location.origin + "/api/v1/openapi.json",
-  opdsURL = location.origin + "/api/v1/opds";
+  specURL = location.origin + "/api/v1/openapi.json";
 const example = JSON.stringify(
   {
     mcpServers: {
@@ -113,22 +112,7 @@ onMounted(() => run(load));
         REST写入使用JSON请求体，并设置X-ComicShelf: 1；MCP调用不需要该请求头。
       </p>
     </section>
-    <section>
-      <h2>OPDS漫画目录</h2>
-      <label
-        >OPDS地址<input :value="opdsURL" readonly aria-label="OPDS地址"
-      /></label>
-      <p>
-        开启开放API后可连接OPDS
-        1.2客户端，支持搜索、分页和封面。用户名可填ComicShelf，密码填写个人访问令牌；也支持Bearer认证。
-      </p>
-      <p>
-        令牌需勾选“浏览与搜索作品”；需要下载时再单独勾选“OPDS下载原文件”。目录只展示令牌授权库中的可用压缩包、PDF和EPUB。图片文件夹不会重新打包。
-      </p>
-      <p>
-        远程连接需HTTPS。客户端必须支持所选文件格式，下载后的阅读进度暂不回传。
-      </p>
-    </section>
+<p>Komga 与 OPDS 的连接地址和权限请在「第三方阅读器」中管理。</p>
     <section>
       <h2>可用能力</h2>
       <p>

@@ -149,6 +149,9 @@ func (a api) saveProgress(c *gin.Context) {
 		fail(c, 400, "无效的阅读进度")
 		return
 	}
+	a.persistProgress(c, id, p, 200)
+}
+func (a api) persistProgress(c *gin.Context, id string, p progress, success int) {
 	ctx := c.Request.Context()
 	tx, e := a.pool.Begin(ctx)
 	if failed(c, e) {
@@ -195,6 +198,13 @@ func (a api) saveProgress(c *gin.Context) {
 	}
 	_, e = tx.Exec(ctx, `INSERT INTO reading_daily(user_id,book_id,day,page) VALUES($1,$2::uuid,(now() AT TIME ZONE 'Asia/Shanghai')::date,$3) ON CONFLICT(user_id,book_id,day) DO UPDATE SET page=excluded.page,last_read_at=now()`, user, id, p.Page)
 	if failed(c, e) || failed(c, tx.Commit(ctx)) {
+		return
+	}
+	if success == 0 {
+		return
+	} // The OPDS handler returns a progression document.
+	if success == 204 {
+		c.Status(204)
 		return
 	}
 	c.JSON(200, gin.H{"revision": rev})

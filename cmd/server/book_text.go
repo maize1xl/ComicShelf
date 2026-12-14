@@ -170,6 +170,7 @@ func (a api) textStep(parent context.Context) bool {
 		return false
 	}
 	stop := func(note string) bool {
+		recordEvent("OCR", "WARN", "正文处理失败")
 		_, _ = a.pool.Exec(parent, `UPDATE book_text_jobs SET state='failed',note=$3,lease=NULL WHERE id=$1::uuid AND lease=$2::uuid`, id, lease, note)
 		return false
 	}
@@ -226,5 +227,9 @@ func (a api) textStep(parent context.Context) bool {
 		return false
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO book_text_pages(source_id,media_version,page,lang,target,body) SELECT $1::uuid,$2::bigint,$3::int,$4::text,t,b FROM (VALUES (''::text,$5::text,true),($6::text,$7::text,$6::text<>'')) AS v(t,b,keep) WHERE keep ON CONFLICT(source_id,media_version,page,lang,target) DO UPDATE SET body=excluded.body`, source, version, page, lang, body, target, translation)
-	return err == nil && tx.Commit(ctx) == nil
+	ok := err == nil && tx.Commit(ctx) == nil
+	if ok {
+		liveLogs.add(logEntry{Time: time.Now(), Level: "INFO", Category: "OCR", Msg: "正文处理完成", Task: id, Counts: map[string]int64{"page": int64(page)}})
+	}
+	return ok
 }

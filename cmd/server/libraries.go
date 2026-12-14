@@ -29,7 +29,8 @@ func (a api) libraries(g *gin.RouterGroup) {
 	a.shelf(g)
 	g.GET("/libraries", func(c *gin.Context) {
 		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
- coalesce((SELECT state FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
+ coalesce((SELECT CASE WHEN paused THEN 'paused' ELSE state END FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
+ (SELECT result || jsonb_build_object('cancelling',cancel_requested,'task_id',id,'available_at',available_at) FROM scan_tasks WHERE root_id=r.id AND state IN ('running','queued')) AS scan_progress,
  r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
  count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,
@@ -44,6 +45,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 				for _, v := range data {
 					delete(v, "path")
 					delete(v, "scan_note")
+					delete(v, "scan_progress")
 				}
 			}
 			c.JSON(200, data)
@@ -117,69 +119,80 @@ func (a api) addRoot(c *gin.Context) {
 	}
 	c.Status(204)
 }
-func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string) {
+func scanAccessNote(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "权限不足，请检查容器用户的目录遍历和文件读取权限"
+	case errors.Is(err, fs.ErrNotExist):
+		return "目录或文件不存在，请检查挂载及扫描期间的文件变动"
+	default:
+		return "目录不可用，请检查挂载状态和存储连接"
+	}
+}
+
+func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, log *slog.Logger, start time.Time) {
+	id, token, dir := j.Root, j.Token, j.Path
 	status := "failed"
+	note := "扫描中断，保留上次索引"
 	defer func() {
 		if recover() != nil {
-			slog.Error("扫描解析异常")
+			note = "扫描解析异常，保留上次索引"
+			log.Error(note)
 		}
 		if status == "ready" {
 			return
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			status = "cancelled"
+		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			status, note = "failed", "连续 30 分钟没有扫描进展，可重试并复用已保存的批次"
+		} else if errors.Is(ctx.Err(), context.Canceled) {
+			status, note = "cancelled", "扫描中断或已取消，保留上次索引"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			note = "扫描超时，保留上次索引"
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := a.pool.Exec(ctx, `UPDATE library_roots SET status=$3,scan_note=CASE $3 WHEN 'offline' THEN '目录离线或权限不足' WHEN 'empty' THEN '空目录，保留上次索引' WHEN 'cancelled' THEN '扫描已取消' ELSE '解析中断或超出预算，保留上次索引' END WHERE id=$1 AND scan_id=$2::text::uuid`, id, token, status)
+		_, err := a.pool.Exec(ctx, `UPDATE library_roots SET status=$3,scan_note=$4 WHERE id=$1 AND scan_id=$2::text::uuid`, id, token, status, note)
 		if err != nil {
-			slog.Error("无法更新扫描状态")
+			log.Error("无法更新扫描状态", "note", note)
 		}
 	}()
 	// The request is detached. The scan owns its cancellation and deadline.
 	if canonical, e := scanner.Canonical(dir); e != nil || canonical != dir {
-		status = "offline"
+		status, note = "offline", scanAccessNote(e)
 		return
 	}
-	prior, e := a.previous(ctx, id)
+	batches := &scanBatches{api: a, job: j, progress: progress}
+	e := scanner.IndexBatches(j.Options.options(ctx, progress), dir, batches, progress.update)
 	if e != nil {
-		return
-	}
-	items, e := scanner.Index(ctx, dir, prior, true)
-	if e != nil {
+		if errors.Is(e, errScanCheckpoint) {
+			note = "无法读取或保存扫描批次，请检查数据库连接和任务状态"
+			return
+		}
 		var pathErr *os.PathError
 		if errors.As(e, &pathErr) || errors.Is(e, fs.ErrPermission) {
-			status = "offline"
+			status, note = "offline", scanAccessNote(e)
+		} else {
+			note = "解析中断或超出预算，保留上次索引"
 		}
 		return
 	}
-	if len(items) == 0 {
-		status = "empty"
+	if batches.saved == 0 {
+		status, note = "empty", "未发现支持的漫画文件，保留上次索引"
 		return
 	}
-	if e = a.storeScan(ctx, id, token, items); e != nil {
-		slog.Error("扫描事务未提交", "scan", token)
+	// Publish the final counts before the index transaction locks the task row.
+	if !a.refreshScan(ctx, j, progress, log, time.Since(start), false) {
+		note = "任务已取消或无法续期，保留上次索引"
+		return
+	}
+	log.Info("资源库扫描解析完成，开始提交索引", "sources", batches.saved, "batches", progress.batches.Load())
+	if e = a.storeScan(ctx, id, token, batches.saved); e != nil {
+		note = "索引提交失败，保留上次索引"
 		return
 	}
 	status = "ready"
 }
-func (a api) previous(ctx context.Context, id pgtype.UUID) (map[string]scanner.Item, error) {
-	rows, e := a.pool.Query(ctx, `SELECT relative_path,format,page_count,entries,issue,stamp,digest,embedded,encoding_hint FROM sources WHERE root_id=$1 AND NOT missing`, id)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	m := map[string]scanner.Item{}
-	for rows.Next() {
-		var x scanner.Item
-		if e := rows.Scan(&x.Path, &x.Format, &x.Count, &x.Entries, &x.Issue, &x.Stamp, &x.Digest, &x.Embedded, &x.Encoding); e != nil {
-			return nil, e
-		}
-		m[x.Path] = x
-	}
-	return m, rows.Err()
-}
-func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items []scanner.Item) error {
+func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, expected int) error {
 	tx, e := a.pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -188,17 +201,16 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	// Lock the durable task before its root. Cancel and recovery use the same order.
 	var taskID string
 	e = tx.QueryRow(ctx, `SELECT id::text FROM scan_tasks WHERE root_id=$1 AND lease_token=$2::uuid FOR UPDATE`, id, token).Scan(&taskID)
-	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	if e != nil {
 		return e
 	}
-	if taskID != "" {
-		var valid bool
-		if e = tx.QueryRow(ctx, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() FROM scan_tasks WHERE id=$1::uuid`, taskID).Scan(&valid); e != nil {
-			return e
-		}
-		if !valid {
-			return errors.New("task lease lost or cancelled")
-		}
+	// The row lock blocks the heartbeat during publication. Extend only inside this transaction.
+	lease, err := tx.Exec(ctx, `UPDATE scan_tasks SET lease_until=clock_timestamp()+interval '10 minutes' WHERE id=$1::uuid AND state='running' AND NOT paused AND NOT cancel_requested AND lease_until>clock_timestamp()`, taskID)
+	if err != nil {
+		return err
+	}
+	if lease.RowsAffected() != 1 {
+		return errors.New("task lease lost or cancelled")
 	}
 	if e = shelfLock(ctx, tx); e != nil {
 		return e
@@ -214,14 +226,21 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	if e != nil {
 		return e
 	}
-	_, e = tx.CopyFrom(ctx, pgx.Identifier{"scan_stage"}, []string{"p", "f", "n", "entries", "issue", "stamp", "digest", "embedded", "reused"}, pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
-		v := items[i]
-		if v.Entries == nil {
-			v.Entries = []string{}
-		}
-		return []any{v.Path, v.Format, v.Count, v.Entries, v.Issue, v.Stamp, v.Digest, v.Embedded, v.Reused}, nil
-	}))
+	tag, e = tx.Exec(ctx, `INSERT INTO scan_stage SELECT p,f,n,entries,issue,stamp,digest,embedded,reused FROM scan_checkpoints WHERE root_id=$1 AND scan_token=$2::uuid`, id, token)
 	if e != nil {
+		return e
+	}
+	if expected <= 0 || tag.RowsAffected() != int64(expected) {
+		return errors.New("incomplete scan batches")
+	}
+	if _, e = tx.Exec(ctx, `DELETE FROM scan_checkpoints WHERE root_id=$1`, id); e != nil {
+		return e
+	}
+	// Filling a previously absent digest must not invalidate progress or count as an update.
+	if _, e = tx.Exec(ctx, `UPDATE sources s SET digest=x.digest FROM scan_stage x WHERE s.root_id=$1 AND s.relative_path=x.p AND s.stamp=x.stamp AND s.digest='' AND x.digest<>'' AND NOT s.missing AND s.issue='' AND x.issue=''`, id); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, `UPDATE scan_stage x SET digest=s.digest FROM sources s WHERE s.root_id=$1 AND s.relative_path=x.p AND s.stamp=x.stamp AND s.digest<>'' AND x.digest='' AND NOT s.missing`, id); e != nil {
 		return e
 	}
 	_, e = tx.Exec(ctx, `UPDATE shelf_series t SET updated_at=now(),revision=revision+1 WHERE EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id LEFT JOIN scan_stage x ON x.p=s.relative_path WHERE e.series_id=t.id AND s.root_id=$1 AND (x.p IS NULL AND NOT s.missing OR x.p IS NOT NULL AND (s.stamp,s.digest,s.issue,s.missing) IS DISTINCT FROM (x.stamp,x.digest,x.issue,false)))`, id)
@@ -266,7 +285,7 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 		return e
 	}
 	if taskID != "" {
-		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=jsonb_build_object('sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms,'cleaned',$2::bigint) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID, cleaned.RowsAffected())
+		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=t.result||jsonb_build_object('duplicates',(SELECT count(*)-count(DISTINCT digest) FROM scan_stage WHERE digest<>''),'sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms,'cleaned',$2::bigint) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID, cleaned.RowsAffected())
 		if e != nil {
 			return e
 		}

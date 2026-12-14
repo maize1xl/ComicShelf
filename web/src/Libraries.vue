@@ -10,6 +10,7 @@ import { request, ApiError, useAdmin } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Catalog from "./Catalog.vue";
 import DirectoryPicker from "./DirectoryPicker.vue";
+import ScanProgress, { type ScanSnapshot } from "./ScanProgress.vue";
 type Library = {
   id: string;
   name: string;
@@ -23,6 +24,7 @@ type Library = {
   scan_ms: number;
   reused: number;
   scan_note: string;
+  scan_progress?: ScanSnapshot | null;
 };
 type Source = {
   id: string;
@@ -88,7 +90,7 @@ async function saveSchedule() {
   await load();
 }
 const labels: Record<string, string> = {
-  queued: "等待扫描队列",
+  paused:"已暂停",queued: "等待扫描队列",
   new: "等待首次扫描",
   running: "扫描中…",
   cancelled: "已取消，保留上次索引",
@@ -115,7 +117,7 @@ const mode = ref<"series" | "covers" | "list">(
 );
 const serial = ref(0);
 const running = computed(() =>
-  roots.value.some((x) => ["queued", "running"].includes(x.status)),
+  roots.value.some((x) => ["queued", "running","paused"].includes(x.status)),
 );
 const visible = computed(() =>
   sources.value.filter(
@@ -163,7 +165,7 @@ async function load(poll = false) {
   loaded.value = true;
   const current = roots.value.find(r => r.id === active.value);
   if (active.value && (!poll || previous?.scanned_at !== current?.scanned_at || previous?.status !== current?.status)
-      && !["queued", "running"].includes(current?.status ?? "")) await details(active.value);
+      && !["queued", "running","paused"].includes(current?.status ?? "")) await details(active.value);
 }
 async function create() {
   await request("libraries", "POST", { name: name.value, path: path.value });
@@ -232,14 +234,16 @@ act(load);
       ><small class="ml-auto">{{ labels[r.status] }}</small>
     </div>
     <p class="break-all mt-1">{{ r.path }}</p>
-    <p v-if="r.scan_note && r.status !== 'running'">{{ r.scan_note }}</p>
+    <ScanProgress v-if="r.status === 'running'" :snapshot="r.scan_progress" />
+    <p v-else-if="r.status === 'queued' && r.scan_progress?.available_at && Date.parse(r.scan_progress.available_at)>Date.now()">等待恢复，预计 {{ scheduleTime(r.scan_progress.available_at) }} 后重试</p>
+    <p v-else-if="r.scan_note && r.status !== 'queued'">{{ r.scan_note }}</p>
     <p v-if="r.scan_ms && r.status === 'ready'">
       本次耗时 {{ (r.scan_ms / 1000).toFixed(2) }} 秒 · 复用
       {{ r.reused }} 个来源
     </p>
-    <button
-      class="danger mt-3"
-      v-if="['queued', 'running'].includes(r.status)"
+    <button class="mt-3" v-if="r.scan_progress?.task_id" :disabled="busy || r.scan_progress.cancelling" @click="act(async()=>{await request(`tasks/${r.scan_progress?.task_id}/${r.status==='paused'?'resume':'pause'}`,'POST',{});await load()})">{{r.status==='paused'?'继续扫描':'暂停扫描'}}</button>
+ <button class="danger mt-3"
+      v-if="['queued', 'running','paused'].includes(r.status)"
       :disabled="busy"
       @click="
         act(async () => {
@@ -277,11 +281,11 @@ act(load);
         {{ active === r.id ? "收起明细" : "查看明细" }}</button
       ><button
         class="primary"
-        :disabled="['queued', 'running'].includes(r.status) || busy"
+        :disabled="['queued', 'running','paused'].includes(r.status) || busy"
         @click="act(() => scan(r.id))"
       >
         {{
-          r.status === "queued"
+          r.status === "paused" ? "已暂停" : r.status === "queued"
             ? "已加入队列"
             : r.status === "running"
               ? "扫描中…"
@@ -378,7 +382,7 @@ act(load);
         </div>
       </form>
       <div v-if="admin.isAdmin && r.missing > 0" class="action-row mt-3">
-        <button type="button" :disabled="busy || ['running','queued'].includes(r.status)"
+        <button type="button" :disabled="busy || ['running','queued','paused'].includes(r.status)"
           @click="confirmCleanup(r)">复核并清理缺失记录（{{ r.missing }}）</button>
       </div>
     </div>

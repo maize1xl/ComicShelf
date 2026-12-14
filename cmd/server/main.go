@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,8 +21,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const appVersion = "0.15.0"
-const schemaVersion = 28
+const appVersion = "0.15.1"
+const schemaVersion = 30
 const migrationLock int64 = 318704011
 
 func open(ctx context.Context, url, key string) (*pgxpool.Pool, error) {
@@ -122,6 +123,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	defer startHistory(pool)()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); (api{pool: pool}).runTasks(workerCtx) }()
@@ -213,7 +215,7 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stderr, &liveLogs), nil)))
 	if err := run(); err != nil {
 		slog.Error("启动失败", "error", err)
 		os.Exit(1)

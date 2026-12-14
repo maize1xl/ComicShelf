@@ -51,6 +51,7 @@ func testReader(t *testing.T, pool *pgxpool.Pool, check func(string, string, str
 	must((api{pool: pool}).initializeShelf(ctx))
 	must(pool.QueryRow(ctx, `SELECT book_id::text FROM sources WHERE id=$1::uuid`, source).Scan(&bookID))
 	must(pool.QueryRow(ctx, `SELECT book_id::text FROM sources WHERE id=$1::uuid`, epubSource).Scan(&epubBook))
+	t.Run("komga", func(t *testing.T) { testKomga(t, pool, root, bookID, source, dir, imageData.Bytes()) })
 	path := "/api/v1/books/" + bookID
 	var manifest struct {
 		Progress progress

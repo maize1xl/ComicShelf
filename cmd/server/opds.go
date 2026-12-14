@@ -24,15 +24,40 @@ type opdsLink struct {
 	Type string `xml:"type,attr"`
 	Href string `xml:"href,attr"`
 }
+
+type pseLink struct {
+	opdsLink
+	Count int    `xml:"pse:count,attr"`
+	Last  int    `xml:"pse:lastRead,attr,omitempty"`
+	Date  string `xml:"pse:lastReadDate,attr,omitempty"`
+}
 type opdsEntry struct {
 	ID      string     `xml:"id"`
 	Title   string     `xml:"title"`
 	Updated string     `xml:"updated"`
 	Summary string     `xml:"summary"`
 	Links   []opdsLink `xml:"link"`
+	Stream  *pseLink   `xml:"-"`
 }
+
+func (entry opdsEntry) MarshalXML(enc *xml.Encoder, start xml.StartElement) error {
+	if err := enc.EncodeToken(start); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		name  string
+		value any
+	}{{"id", entry.ID}, {"title", entry.Title}, {"updated", entry.Updated}, {"summary", entry.Summary}, {"link", entry.Links}, {"link", entry.Stream}} {
+		if err := enc.EncodeElement(field.value, xml.StartElement{Name: xml.Name{Local: field.name}}); err != nil {
+			return err
+		}
+	}
+	return enc.EncodeToken(start.End())
+}
+
 type opdsFeed struct {
 	XMLName xml.Name    `xml:"http://www.w3.org/2005/Atom feed"`
+	PSE     string      `xml:"xmlns:pse,attr,omitempty"`
 	Author  string      `xml:"author>name"`
 	ID      string      `xml:"id"`
 	Title   string      `xml:"title"`
@@ -60,12 +85,24 @@ func opdsMIME(format string) string {
 }
 
 func (a api) opds(g *gin.RouterGroup) {
-	g.GET("/opds", a.opdsCatalog)
+	g.GET("/opds", func(c *gin.Context) {
+		if c.GetBool("token") {
+			a.opdsCatalog(c)
+			return
+		}
+		a.readerCatalog(c)
+	})
 	g.GET("/opds/search", func(c *gin.Context) {
 		c.Data(200, "application/opensearchdescription+xml", []byte(xml.Header+`<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>ComicShelf</ShortName><Description>搜索授权漫画</Description><Url type="application/atom+xml;profile=opds-catalog" template="/api/v1/opds?q={searchTerms}"/></OpenSearchDescription>`))
 	})
 	g.GET("/opds/sources/:id/cover", a.coverHandler())
-	g.GET("/opds/sources/:id/file", a.opdsFile)
+	g.GET("/opds/sources/:id/file", func(c *gin.Context) {
+		if !hasScope(c, "download:read") {
+			fail(c, 403, "原文件下载需要独立授权")
+			return
+		}
+		a.opdsFile(c)
+	})
 }
 
 func (a api) opdsCatalog(c *gin.Context) {
@@ -96,7 +133,7 @@ func (a api) opdsCatalog(c *gin.Context) {
 			break
 		}
 		item := opdsEntry{ID: "urn:uuid:" + id, Title: title + " · " + filepath.Base(path), Updated: updated.UTC().Format(time.RFC3339), Summary: original, Links: []opdsLink{{"http://opds-spec.org/image/thumbnail", "image/webp", "/api/v1/opds/sources/" + id + "/cover?cs_static=cover"}}}
-		if hasScope(c, "download:read") {
+		if c.GetBool("reader_download") && hasScope(c, "download:read") {
 			item.Links = append(item.Links, opdsLink{"http://opds-spec.org/acquisition", opdsMIME(format), "/api/v1/opds/sources/" + id + "/file?cs_static=download"})
 		}
 		feed.Entries = append(feed.Entries, item)
