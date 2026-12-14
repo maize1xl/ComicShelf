@@ -3,7 +3,12 @@
 services:
   comicshelf:
     image: maize1xl/comicshelf:latest # 生产部署建议指定已发布的版本号
+    # 0.15.1 起可取消以下 user、cap_add 和 PUID/PGID 的注释，入口降权后才启动服务。
+    # user: "0:0"
+    # cap_add: [SETUID, SETGID]
     environment:
+      # PUID: "10001"
+      # PGID: "10001"
       # 外部 PostgreSQL。填写容器能访问的主机名或 IP。
       DB_TYPE: "postgresql"
       DB_POSTGRESQL_HOST: "db.example.com"

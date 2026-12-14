@@ -2,6 +2,8 @@ package main
 
 import (
 	"comicshelf/internal/scanner"
+	"errors"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"os"
 	"path/filepath"
@@ -14,6 +16,16 @@ type folder struct {
 	Path string `json:"path"`
 }
 
+func directoryIssue(err error, stage string) string {
+	detail := scanAccessNote(err)
+	if errors.Is(err, os.ErrPermission) {
+		detail = "权限不足，请检查共享文件夹 ACL、父目录执行权限和目标目录读取权限"
+	}
+	if os.Getuid() >= 0 {
+		return fmt.Sprintf("%s失败（UID %d / GID %d）%s", stage, os.Getuid(), os.Getgid(), detail)
+	}
+	return stage + "失败，" + detail
+}
 func directories(c *gin.Context) {
 	roots, e := serverRoots()
 	if failed(c, e) {
@@ -36,13 +48,17 @@ func directories(c *gin.Context) {
 			return
 		}
 		resolved, err := filepath.EvalSymlinks(dir)
-		if err != nil || resolved != dir {
+		if err != nil {
+			fail(c, 403, directoryIssue(err, "遍历父目录"))
+			return
+		}
+		if resolved != dir {
 			fail(c, 403, "目录不可用或属于链接，请选择其他目录")
 			return
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			fail(c, 403, "无法读取目录，请检查服务账号权限或挂载状态")
+			fail(c, 403, directoryIssue(err, "列出目录"))
 			return
 		}
 		if up := filepath.Dir(dir); up != dir {

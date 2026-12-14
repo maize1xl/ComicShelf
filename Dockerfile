@@ -21,11 +21,13 @@ COPY cmd/media/ ./cmd/media/
 RUN cd cmd/media && npm ci --omit=dev --include=optional && node -e "require('sharp');require('@napi-rs/canvas');import('pdfjs-dist/legacy/build/pdf.mjs')" && mkdir -p /app/data && chown 10001:10001 /app/data
 ENV TZ=Asia/Shanghai COMICSHELF_ADDR=:8080
 COPY --from=build /comicshelf /usr/local/bin/comicshelf
+COPY --chmod=755 cmd/server/entrypoint.sh /usr/local/bin/comicshelf-entry
+RUN command -v setpriv && sed -i 's/\r$//' /usr/local/bin/comicshelf-entry
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 CMD ["comicshelf", "--healthcheck"]
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["comicshelf"]
+ENTRYPOINT ["comicshelf-entry"]
 
 # Build with --target operations for backup/restore, using PostgreSQL 17 tools.
 FROM postgres:17-bookworm AS operations

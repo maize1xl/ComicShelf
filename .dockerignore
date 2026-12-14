@@ -13,6 +13,7 @@
 !cmd/ops/*.go
 !cmd/server/
 !cmd/server/*.go
+!cmd/server/entrypoint.sh
 !internal/
 !internal/config/
 !internal/config/*.go
