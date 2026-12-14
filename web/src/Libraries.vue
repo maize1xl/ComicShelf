@@ -10,6 +10,7 @@ import { request, ApiError, useAdmin } from "./store";
 import SourceCover from "./SourceCover.vue";
 import Catalog from "./Catalog.vue";
 import DirectoryPicker from "./DirectoryPicker.vue";
+import ScanProgress, { type ScanSnapshot } from "./ScanProgress.vue";
 type Library = {
   id: string;
   name: string;
@@ -23,6 +24,7 @@ type Library = {
   scan_ms: number;
   reused: number;
   scan_note: string;
+  scan_progress?: ScanSnapshot | null;
 };
 type Source = {
   id: string;
@@ -232,7 +234,8 @@ act(load);
       ><small class="ml-auto">{{ labels[r.status] }}</small>
     </div>
     <p class="break-all mt-1">{{ r.path }}</p>
-    <p v-if="r.scan_note && r.status !== 'running'">{{ r.scan_note }}</p>
+    <ScanProgress v-if="r.status === 'running'" :snapshot="r.scan_progress" />
+    <p v-else-if="r.scan_note && r.status !== 'queued'">{{ r.scan_note }}</p>
     <p v-if="r.scan_ms && r.status === 'ready'">
       本次耗时 {{ (r.scan_ms / 1000).toFixed(2) }} 秒 · 复用
       {{ r.reused }} 个来源

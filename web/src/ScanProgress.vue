@@ -1,0 +1,56 @@
+<script lang="ts">
+export type ScanSnapshot = {
+  files?: number;
+  processed?: number;
+  total_sources?: number;
+  elapsed_seconds?: number;
+  cancelling?: boolean;
+};
+</script>
+
+<script setup lang="ts">
+import { computed } from "vue";
+const props = defineProps<{ snapshot?: ScanSnapshot | null; cancelling?: boolean }>();
+const total = computed(() => props.snapshot?.total_sources ?? 0);
+const done = computed(() => props.snapshot?.processed ?? 0);
+const stage = computed(() => {
+  if (props.cancelling || props.snapshot?.cancelling) return "正在取消";
+  if (!total.value) return props.snapshot?.files == null ? "准备扫描" : "统计目录";
+  return done.value < total.value ? "解析漫画" : "提交索引";
+});
+const percent = computed(() => stage.value === "解析漫画"
+  ? Math.floor(done.value * 100 / total.value) : undefined);
+const elapsed = computed(() => {
+  const sec = props.snapshot?.elapsed_seconds ?? 0;
+  return sec < 60 ? `${sec} 秒` : `${Math.floor(sec / 60)} 分 ${sec % 60} 秒`;
+});
+</script>
+
+<template>
+  <div class="scan-meter">
+    <div class="scan-line">
+      <b>{{ stage }}</b>
+      <span v-if="total">{{ done.toLocaleString() }} / {{ total.toLocaleString() }} 个来源</span>
+      <b v-if="percent != null" class="scan-percent">{{ percent }}%</b>
+    </div>
+    <div class="scan-track" role="progressbar" :aria-label="stage" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100">
+      <div :class="{ moving: percent == null }" :style="percent == null ? {} : { width: `${percent}%` }" />
+    </div>
+    <div v-if="snapshot?.files != null" class="scan-line details">
+      <span>已检查 {{ snapshot.files.toLocaleString() }} 个文件</span>
+      <span>耗时 {{ elapsed }}</span>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.scan-meter { margin: 14px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.scan-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.scan-percent { margin-left: auto; color: var(--brand, var(--accent)); }
+.scan-track { height: 7px; overflow: hidden; border-radius: 10px; margin: 9px 0; background: color-mix(in srgb, currentColor 12%, transparent); }
+.scan-track > div { height: 100%; background: var(--brand, var(--accent)); border-radius: inherit; transition: width .35s ease; }
+.moving { width: 35%; animation: sweep 1.6s ease-in-out infinite alternate; }
+.details { justify-content: space-between; font-size: 13px; opacity: .8; }
+@keyframes sweep { to { transform: translateX(185%); } }
+@media (prefers-reduced-motion: reduce) { .moving { animation: none; } .scan-track > div { transition: none; } }
+</style>

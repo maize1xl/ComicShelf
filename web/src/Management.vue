@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { request, ApiError, useAdmin } from "./store";
 import Operations from "./Operations.vue";
+import ScanProgress, { type ScanSnapshot } from "./ScanProgress.vue";
 type Root = {
   id: string;
   name: string;
@@ -27,7 +28,7 @@ type Task = {
   started_at: string | null;
   finished_at: string | null;
   note: string;
-  result: {
+  result: ScanSnapshot & {
     sources?: number;
     issues?: number;
     pages?: number;
@@ -426,7 +427,8 @@ onUnmounted(() => {
           >{{ triggers[t.trigger] }} · 第 {{ t.attempt }} 次执行 · 创建
           {{ time(t.created_at) }}</small
         >
-        <p>{{ t.note || "等待执行，关闭页面不影响任务" }}</p>
+        <ScanProgress v-if="t.state === 'running'" :snapshot="t.result" :cancelling="t.cancel_requested" />
+        <p v-else>{{ t.note || "等待执行，关闭页面不影响任务" }}</p>
         <p v-if="t.state === 'succeeded'">
           {{ t.result.sources }} 个来源 · {{ t.result.pages }} 页 ·
           {{ t.result.issues }} 项待复核 · 复用 {{ t.result.reused }} 个来源 ·

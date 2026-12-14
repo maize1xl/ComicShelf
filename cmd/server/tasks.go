@@ -349,7 +349,7 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 		return nil, tx.Commit(ctx)
 	}
 	j := &scanClaim{}
-	e = tx.QueryRow(ctx, `UPDATE scan_tasks SET state='running',attempt=attempt+1,started_at=now(),finished_at=NULL,lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',note='正在只读扫描，完成后一次性提交索引' WHERE id=(SELECT id FROM scan_tasks WHERE state='queued' ORDER BY created_at,id LIMIT 1) RETURNING id::text,root_id,lease_token::text,trigger,attempt`).Scan(&j.ID, &j.Root, &j.Token, &j.Trigger, &j.Attempt)
+	e = tx.QueryRow(ctx, `UPDATE scan_tasks SET state='running',attempt=attempt+1,started_at=now(),finished_at=NULL,result='{}'::jsonb,lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',note='正在只读扫描，完成后一次性提交索引' WHERE id=(SELECT id FROM scan_tasks WHERE state='queued' ORDER BY created_at,id LIMIT 1) RETURNING id::text,root_id,lease_token::text,trigger,attempt`).Scan(&j.ID, &j.Root, &j.Token, &j.Trigger, &j.Attempt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
@@ -367,23 +367,26 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 }
 
 type scanProgress struct {
-	files, sources atomic.Int64
+	files, sources, total atomic.Int64
 }
 
-func (p *scanProgress) update(files, sources int) {
+func (p *scanProgress) update(files, sources, total int) {
 	p.files.Store(int64(files))
+	p.total.Store(int64(total))
 	p.sources.Store(int64(sources))
 }
 
 func (a api) refreshScan(ctx context.Context, j *scanClaim, p *scanProgress, log *slog.Logger, elapsed time.Duration, report bool) bool {
-	files, sources := p.files.Load(), p.sources.Load()
+	sources, total, files := p.sources.Load(), p.total.Load(), p.files.Load()
 	if report {
-		log.Info("资源库扫描进度", "files", files, "sources", sources, "elapsed_ms", elapsed.Milliseconds())
+		log.Info("资源库扫描进度", "files", files, "sources", sources, "total_sources", total, "elapsed_ms", elapsed.Milliseconds())
 	}
 	note := fmt.Sprintf("已检查 %d 个文件，已解析 %d 个来源，耗时 %d 秒", files, sources, int(elapsed.Seconds()))
 	h, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
-	tag, err := a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds',note=$3 WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, j.ID, j.Token, note)
+	tag, err := a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds',note=$3,
+ result=jsonb_build_object('files',$4::bigint,'processed',$5::bigint,'total_sources',$6::bigint,'elapsed_seconds',$7::bigint)
+ WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, j.ID, j.Token, note, files, sources, total, int64(elapsed/time.Second))
 	if err != nil {
 		if ctx.Err() != nil {
 			return false
@@ -426,7 +429,7 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 			}
 		}
 	}()
-	a.runScan(ctx, j.Root, j.Token, j.Path, &progress, log)
+	a.runScan(ctx, j, &progress, log, start)
 	cancel()
 	<-done
 	finish, stop := context.WithTimeout(context.Background(), 5*time.Second)

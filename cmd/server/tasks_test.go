@@ -87,12 +87,20 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	defer slog.SetDefault(previous)
 	slog.SetDefault(logger)
 	var progress scanProgress
-	progress.update(12, 3)
+	progress.update(12, 3, 8)
 	if !a.refreshScan(ctx, job, &progress, logger, 10*time.Second, true) || !strings.Contains(logs.String(), `"elapsed_ms":10000`) {
 		t.Fatal("progress log missing")
 	}
 	if body := check("GET", "/api/v1/tasks?state=running&root="+root, "", 200).Body.String(); !strings.Contains(body, "已检查 12 个文件，已解析 3 个来源，耗时 10 秒") {
 		t.Fatal("progress missing from task API")
+	}
+	for _, url := range []string{"/api/v1/tasks?state=running", "/api/v1/libraries"} {
+		body := check("GET", url, "", 200).Body.String()
+		for _, field := range []string{`"processed":3`, `"total_sources":8`, `"files":12`, `"elapsed_seconds":10`} {
+			if !strings.Contains(body, field) {
+				t.Fatalf("%s missing %s", url, field)
+			}
+		}
 	}
 	check("POST", "/api/v1/tasks/"+id+"/cancel", "{}", 202)
 	if a.refreshScan(ctx, job, &progress, logger, 11*time.Second, false) {

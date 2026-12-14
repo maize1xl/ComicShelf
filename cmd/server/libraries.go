@@ -30,6 +30,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 	g.GET("/libraries", func(c *gin.Context) {
 		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
  coalesce((SELECT state FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
+ (SELECT result || jsonb_build_object('cancelling',cancel_requested) FROM scan_tasks WHERE root_id=r.id AND state='running') AS scan_progress,
  r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
  count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,
@@ -44,6 +45,7 @@ func (a api) libraries(g *gin.RouterGroup) {
 				for _, v := range data {
 					delete(v, "path")
 					delete(v, "scan_note")
+					delete(v, "scan_progress")
 				}
 			}
 			c.JSON(200, data)
@@ -128,7 +130,8 @@ func scanAccessNote(err error) string {
 	}
 }
 
-func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string, progress *scanProgress, log *slog.Logger) {
+func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, log *slog.Logger, start time.Time) {
+	id, token, dir := j.Root, j.Token, j.Path
 	status := "failed"
 	note := "扫描中断，保留上次索引"
 	defer func() {
@@ -173,6 +176,11 @@ func (a api) runScan(ctx context.Context, id pgtype.UUID, token, dir string, pro
 	}
 	if len(items) == 0 {
 		status, note = "empty", "未发现支持的漫画文件，保留上次索引"
+		return
+	}
+	// Publish the final counts before the index transaction locks the task row.
+	if !a.refreshScan(ctx, j, progress, log, time.Since(start), false) {
+		note = "任务已取消或无法续期，保留上次索引"
 		return
 	}
 	log.Info("资源库扫描解析完成，开始提交索引", "sources", len(items))

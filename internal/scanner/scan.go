@@ -121,8 +121,14 @@ func Index(ctx context.Context, dir string, prior map[string]Item, hashing bool)
 }
 
 // IndexWithProgress reports counts only, without exposing source paths.
-func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, hashing bool, report func(files, sources int)) ([]Item, error) {
-	files := 0
+func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, hashing bool, report func(files, sources, total int)) ([]Item, error) {
+	// Collect candidates during the existing walk so the denominator needs no second NAS traversal.
+	type candidate struct {
+		path, sig string
+		size      int64
+	}
+	var pending []candidate
+	files, total := 0, 0
 	stamps := map[string]string{}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -164,7 +170,7 @@ func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, h
 		}
 		files++
 		if report != nil {
-			report(files, len(items))
+			report(files, len(items), total)
 		}
 		budget -= len(p) + 128
 		if budget < 0 {
@@ -179,8 +185,23 @@ func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, h
 		if !WatchFile(p) {
 			return nil
 		}
+		pending = append(pending, candidate{p, stamp(info), info.Size()})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Stat(dir)
+	if err != nil || !os.SameFile(before, after) {
+		return nil, errors.New("root changed")
+	}
+	total = len(pending) + len(folders)
+	if report != nil {
+		report(files, 0, total)
+	}
+	parse := func(c candidate) error {
+		p, sig := c.path, c.sig
 		old := prior[p]
-		sig := stamp(info)
 		item := old
 		if old.Stamp == sig && old.Digest != "" && old.Issue == "" {
 			item.Reused = true
@@ -190,7 +211,7 @@ func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, h
 				return err
 			}
 			defer f.Close()
-			item = inspect(ctx, f, p, info.Size(), old.Encoding)
+			item = inspect(ctx, f, p, c.size, old.Encoding)
 			item.Encoding = old.Encoding
 			item.Stamp = sig
 			if hashing {
@@ -209,18 +230,22 @@ func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, h
 		}
 		items = append(items, item)
 		if report != nil {
-			report(files, len(items))
+			report(files, len(items), total)
 		}
 		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	after, err := os.Stat(dir)
-	if err != nil || !os.SameFile(before, after) {
-		return nil, errors.New("root changed")
+	for _, c := range pending {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := parse(c); err != nil {
+			return nil, err
+		}
 	}
 	for p, names := range folders {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		slices.SortStableFunc(names, Natural)
 		v := Item{Path: p, Format: "IMAGES", Entries: names, Count: len(names)}
 		h := sha256.New()
@@ -241,7 +266,7 @@ func IndexWithProgress(ctx context.Context, dir string, prior map[string]Item, h
 		}
 		items = append(items, v)
 		if report != nil {
-			report(files, len(items))
+			report(files, len(items), total)
 		}
 	}
 	if after, e := os.Stat(dir); e != nil || !os.SameFile(before, after) {
