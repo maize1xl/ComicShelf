@@ -76,6 +76,9 @@ func (a api) coverHandler() gin.HandlerFunc {
 		if reading {
 			spec = scanner.Spec{Width: int(settings.PageWidth), Height: 8192, Quality: int(settings.PageQuality)}
 		}
+		if reading {
+			readingUntil.Store(time.Now().Unix() + 20)
+		}
 		jpegPage := strings.HasPrefix(c.FullPath(), "/opds/")
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("webp1/%s/%t/%d/%v/%s", version, reading, page, spec, entry))))
 		etag := `"` + key + `"`

@@ -48,6 +48,8 @@ func testMissingSources(t *testing.T, p *pgxpool.Pool, check func(string, string
 		previous := slog.Default()
 		defer slog.SetDefault(previous)
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		// Exercise the terminal offline result with automatic recovery disabled.
+		j.Options.Recover = false
 		a.executeScan(ctx, j)
 		encoded, _ := json.Marshal(rootPath)
 		if strings.Contains(logs.String(), j.Token) || strings.Contains(logs.String(), "SyncFixture") || strings.Contains(logs.String(), "1.jpg") || bytes.Contains(logs.Bytes(), encoded[1:len(encoded)-1]) {

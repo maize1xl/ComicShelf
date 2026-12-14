@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { request, ApiError, useAdmin } from "./store";
 import Operations from "./Operations.vue";
+import ScanSettings from "./ScanSettings.vue";
 import ScanProgress, { type ScanSnapshot } from "./ScanProgress.vue";
 type Root = {
   id: string;
@@ -23,7 +24,7 @@ type Task = {
   trigger: string;
   state: string;
   attempt: number;
-  cancel_requested: boolean;
+  available_at:string; cancel_requested: boolean;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -100,7 +101,7 @@ const pageTitles: Record<string, string> = {
   operations: "运行诊断",
 };
 const labels: Record<string, string> = {
-  queued: "排队中",
+  paused:"已暂停",queued: "排队中",
   running: "扫描中",
   succeeded: "已完成",
   failed: "失败",
@@ -189,7 +190,7 @@ async function action(t: Task, kind: string) {
   notice.value =
     kind === "cancel"
       ? "已请求取消，正在提交完成结果的任务可能已结束"
-      : "已加入重试队列";
+      : kind==="pause"?"已暂停，已保存批次保留":kind==="resume"?"已加入继续扫描队列":"已加入重试队列";
   await load();
 }
 async function save(s: Schedule) {
@@ -371,7 +372,7 @@ onUnmounted(() => {
       </p></template
     >
     <template v-if="tab === 'tasks'"
-      ><div class="management-filters">
+      ><ScanSettings v-if="admin.isAdmin"/><div class="management-filters">
         <label
           >任务状态<select
             aria-label="任务状态"
@@ -382,7 +383,7 @@ onUnmounted(() => {
             <option value="">全部状态</option>
             <option
               v-for="s in [
-                'queued',
+                'queued','paused',
                 'running',
                 'succeeded',
                 'failed',
@@ -410,7 +411,7 @@ onUnmounted(() => {
       </div>
       <p>
         共 {{ total }} 条 ·
-        每页30条。运行时显示阶段，完成后展示来源、页数和复用结果；不估算扫描百分比。
+        每页 30 条。枚举完成后按来源计算进度，暂停后可继续。
       </p>
       <article v-for="t in tasks" :key="t.id" class="task-card">
         <div class="management-heading">
@@ -429,9 +430,10 @@ onUnmounted(() => {
         >
         <ScanProgress v-if="t.state === 'running'" :snapshot="t.result" :cancelling="t.cancel_requested" />
         <p v-else>{{ t.note || "等待执行，关闭页面不影响任务" }}</p>
-        <p v-if="t.state === 'succeeded'">
+        <small v-if="t.state==='queued' && Date.parse(t.available_at)>Date.now()">预计 {{time(t.available_at)}} 后重新领取</small>
+ <p v-if="t.state === 'succeeded'">
           {{ t.result.sources }} 个来源 · {{ t.result.pages }} 页 ·
-          {{ t.result.issues }} 项待复核 · 复用 {{ t.result.reused }} 个来源 ·
+          {{ t.result.issues }} 项待复核 · 复用 {{ t.result.reused }} 个来源 · 重复 {{ t.result.duplicates ?? 0 }} 个 ·
           {{ ((t.result.scan_ms || 0) / 1000).toFixed(2) }} 秒
           <span v-if="t.result.cleaned"> · 已清理 {{ t.result.cleaned }} 条缺失记录</span>
         </p>
@@ -440,8 +442,8 @@ onUnmounted(() => {
           {{ time(t.finished_at) }}（北京时间）</small
         >
         <div class="management-actions">
-          <button
-            v-if="['queued', 'running'].includes(t.state)"
+          <button v-if="['queued','running','paused'].includes(t.state)" :disabled="busy||t.cancel_requested" @click="run(()=>action(t,t.state==='paused'?'resume':'pause'))">{{t.state==='paused'?'继续扫描':'暂停扫描'}}</button>
+ <button v-if="['queued', 'running','paused'].includes(t.state)"
             class="danger"
             :disabled="busy || t.cancel_requested"
             @click="run(() => action(t, 'cancel'))"

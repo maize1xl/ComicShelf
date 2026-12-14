@@ -60,7 +60,7 @@ func (b *scanBatches) Save(ctx context.Context, items []scanner.Item) error {
 	j := b.job
 	// Fence stale workers before replacing any previously committed batch.
 	var valid bool
-	if tx.QueryRow(ctx, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() FROM scan_tasks WHERE id=$1::uuid AND root_id=$2 AND lease_token=$3::uuid FOR UPDATE`, j.ID, j.Root, j.Token).Scan(&valid) != nil || !valid {
+	if tx.QueryRow(ctx, `SELECT state='running' AND NOT paused AND NOT cancel_requested AND lease_until>clock_timestamp() FROM scan_tasks WHERE id=$1::uuid AND root_id=$2 AND lease_token=$3::uuid FOR UPDATE`, j.ID, j.Root, j.Token).Scan(&valid) != nil || !valid {
 		return errScanCheckpoint
 	}
 	paths := make([]string, len(items))
@@ -83,6 +83,14 @@ func (b *scanBatches) Save(ctx context.Context, items []scanner.Item) error {
 	}))
 	if err != nil || tx.Commit(ctx) != nil {
 		return errScanCheckpoint
+	}
+	for _, v := range items {
+		if v.Reused {
+			b.progress.reused.Add(1)
+		}
+		if v.Issue != "" {
+			b.progress.issues.Add(1)
+		}
 	}
 	b.saved += len(items)
 	b.progress.saved.Store(int64(b.saved))

@@ -29,8 +29,8 @@ func (a api) libraries(g *gin.RouterGroup) {
 	a.shelf(g)
 	g.GET("/libraries", func(c *gin.Context) {
 		rows, e := a.pool.Query(c.Request.Context(), `SELECT r.id::text AS id,l.name,r.root_path AS path,
- coalesce((SELECT state FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
- (SELECT result || jsonb_build_object('cancelling',cancel_requested) FROM scan_tasks WHERE root_id=r.id AND state='running') AS scan_progress,
+ coalesce((SELECT CASE WHEN paused THEN 'paused' ELSE state END FROM scan_tasks WHERE root_id=r.id AND state IN ('queued','running')),r.status) AS status,
+ (SELECT result || jsonb_build_object('cancelling',cancel_requested,'task_id',id,'available_at',available_at) FROM scan_tasks WHERE root_id=r.id AND state IN ('running','queued')) AS scan_progress,
  r.scanned_at,r.reused,r.scan_ms,r.scan_note,count(s.id) FILTER(WHERE NOT s.missing) AS total,
  count(s.id) FILTER(WHERE s.issue<>'' AND NOT s.missing) AS issues,
  count(s.id) FILTER(WHERE s.missing AND s.cleaned_at IS NULL) AS missing,
@@ -162,7 +162,7 @@ func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, 
 		return
 	}
 	batches := &scanBatches{api: a, job: j, progress: progress}
-	e := scanner.IndexBatches(ctx, dir, batches, progress.update)
+	e := scanner.IndexBatches(j.Options.options(ctx, progress), dir, batches, progress.update)
 	if e != nil {
 		if errors.Is(e, errScanCheckpoint) {
 			note = "无法读取或保存扫描批次，请检查数据库连接和任务状态"
@@ -205,7 +205,7 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, expect
 		return e
 	}
 	// The row lock blocks the heartbeat during publication. Extend only inside this transaction.
-	lease, err := tx.Exec(ctx, `UPDATE scan_tasks SET lease_until=clock_timestamp()+interval '10 minutes' WHERE id=$1::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, taskID)
+	lease, err := tx.Exec(ctx, `UPDATE scan_tasks SET lease_until=clock_timestamp()+interval '10 minutes' WHERE id=$1::uuid AND state='running' AND NOT paused AND NOT cancel_requested AND lease_until>clock_timestamp()`, taskID)
 	if err != nil {
 		return err
 	}
@@ -234,6 +234,13 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, expect
 		return errors.New("incomplete scan batches")
 	}
 	if _, e = tx.Exec(ctx, `DELETE FROM scan_checkpoints WHERE root_id=$1`, id); e != nil {
+		return e
+	}
+	// Filling a previously absent digest must not invalidate progress or count as an update.
+	if _, e = tx.Exec(ctx, `UPDATE sources s SET digest=x.digest FROM scan_stage x WHERE s.root_id=$1 AND s.relative_path=x.p AND s.stamp=x.stamp AND s.digest='' AND x.digest<>'' AND NOT s.missing AND s.issue='' AND x.issue=''`, id); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, `UPDATE scan_stage x SET digest=s.digest FROM sources s WHERE s.root_id=$1 AND s.relative_path=x.p AND s.stamp=x.stamp AND s.digest<>'' AND x.digest='' AND NOT s.missing`, id); e != nil {
 		return e
 	}
 	_, e = tx.Exec(ctx, `UPDATE shelf_series t SET updated_at=now(),revision=revision+1 WHERE EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id LEFT JOIN scan_stage x ON x.p=s.relative_path WHERE e.series_id=t.id AND s.root_id=$1 AND (x.p IS NULL AND NOT s.missing OR x.p IS NOT NULL AND (s.stamp,s.digest,s.issue,s.missing) IS DISTINCT FROM (x.stamp,x.digest,x.issue,false)))`, id)
@@ -278,7 +285,7 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, expect
 		return e
 	}
 	if taskID != "" {
-		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=jsonb_build_object('sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms,'cleaned',$2::bigint) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID, cleaned.RowsAffected())
+		tag, e := tx.Exec(ctx, `UPDATE scan_tasks t SET state='succeeded',finished_at=now(),lease_until=NULL,note='扫描完成',result=t.result||jsonb_build_object('duplicates',(SELECT count(*)-count(DISTINCT digest) FROM scan_stage WHERE digest<>''),'sources',(SELECT count(*) FROM scan_stage),'issues',(SELECT count(*) FROM scan_stage WHERE issue<>''),'reused',(SELECT count(*) FROM scan_stage WHERE reused),'pages',(SELECT coalesce(sum(n),0) FROM scan_stage),'scan_ms',r.scan_ms,'cleaned',$2::bigint) FROM library_roots r WHERE t.id=$1::uuid AND r.id=t.root_id AND t.lease_until>clock_timestamp()`, taskID, cleaned.RowsAffected())
 		if e != nil {
 			return e
 		}

@@ -183,6 +183,10 @@ func TestFoundation(t *testing.T) {
 	}
 	check("PUT", api+"settings/cdn", `{"enabled":false,"revision":1}`, 200)
 	testBackground(t, check)
+	// The relocation fixture needs full hashes and immediate mount retries.
+	check("GET", api+"operations/scan", "", 200)
+	check("PUT", api+"operations/scan", `{}`, 400)
+	check("PUT", api+"operations/scan", `{"mode":"standard","workers":1,"rate":50,"batch":32,"mib":1024,"autoHash":true,"yield":true,"recover":true,"attempts":3,"wait":0,"notify":true}`, 204)
 	testLibraries(t, check)
 	testShelf(t, p, check)
 	testReader(t, p, check)

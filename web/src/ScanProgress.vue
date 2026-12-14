@@ -1,6 +1,7 @@
 <script lang="ts">
 export type ScanSnapshot = {
-  files?: number;
+  task_id?:string; available_at?:string; mode?:'quick'|'standard'|'deep'; volume?:number;bytes_done?:number;speed?:number;issues?:number;reused?:number;verified?:number;duplicates?:number;
+ files?: number;
   batches?: number;
   saved?: number;
   hashed_bytes?: number;
@@ -43,7 +44,10 @@ const elapsed = computed(() => {
       <span>已检查 {{ snapshot.files.toLocaleString() }} 个文件</span>
       <span v-if="snapshot.batches">已保存 {{ snapshot.batches }} 批 · {{ snapshot.saved }} 个来源</span>
       <span v-if="snapshot.hashed_bytes">已校验 {{ snapshot.hashed_bytes >= 1073741824 ? `${(snapshot.hashed_bytes / 1073741824).toFixed(2)} GiB` : `${(snapshot.hashed_bytes / 1048576).toFixed(1)} MiB` }}</span>
-      <span>耗时 {{ elapsed }}</span>
+      <span v-if="snapshot.mode">{{({quick:'快速',standard:'标准',deep:'深度'})[snapshot.mode]}}扫描 · 复用 {{snapshot.reused}} · 异常 {{snapshot.issues}}</span>
+ <span v-if="snapshot.volume">来源容量 {{((snapshot.bytes_done||0)/1073741824).toFixed(2)}} / {{(snapshot.volume/1073741824).toFixed(2)}} GiB</span>
+ <span v-if="snapshot.mode && snapshot.mode!=='quick'">哈希读取 {{((snapshot.speed||0)/1048576).toFixed(1)}} MiB/s</span><span v-if="snapshot.verified">已试读 {{snapshot.verified}} 页</span>
+ <span>耗时 {{ elapsed }}</span><span v-if="done && done<total && snapshot.elapsed_seconds">按来源估算还需约 {{Math.ceil((total-done)*snapshot.elapsed_seconds/done/60)}} 分钟</span>
     </div>
   </div>
 </template>

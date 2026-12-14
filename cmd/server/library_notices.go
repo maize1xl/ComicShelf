@@ -7,14 +7,14 @@ import (
 )
 
 // Check current permissions both at creation and again before dispatch.
-const libraryNoticeAccess = `(u.is_admin OR u.role='admin' OR ((n.kind<>'scan.issue' OR u.role='librarian') AND EXISTS(SELECT FROM user_library_access acl WHERE acl.user_id=u.id AND acl.root_id=n.target_id)))`
-const visibleNotice = ` (n.user_id IS NULL OR n.user_id=$1) AND (n.kind NOT IN ('library.new','library.update','scan.issue') OR EXISTS(SELECT FROM users u WHERE u.id=$1 AND u.enabled AND ` + libraryNoticeAccess + `)) `
+const libraryNoticeAccess = `(u.is_admin OR u.role='admin' OR ((n.kind NOT LIKE 'scan.%' OR u.role='librarian') AND EXISTS(SELECT FROM user_library_access acl WHERE acl.user_id=u.id AND acl.root_id=n.target_id)))`
+const visibleNotice = ` (n.user_id IS NULL OR n.user_id=$1) AND (n.kind NOT IN ('library.new','library.update','scan.issue','scan.status') OR EXISTS(SELECT FROM users u WHERE u.id=$1 AND u.enabled AND ` + libraryNoticeAccess + `)) `
 
 func stageLibraryChanges(ctx context.Context, tx pgx.Tx, root pgtype.UUID) error {
 	// After unique digest relocation, before the upsert. Ignore mere timestamp changes.
 	_, err := tx.Exec(ctx, `CREATE TEMP TABLE scan_changes ON COMMIT DROP AS
  SELECT x.p,x.issue FROM scan_stage x LEFT JOIN sources s ON s.root_id=$1 AND s.relative_path=x.p
- WHERE s.id IS NULL OR s.missing OR s.issue<>x.issue OR s.digest<>x.digest OR s.format<>x.f`, root)
+ WHERE s.id IS NULL OR s.missing OR s.issue<>x.issue OR s.digest<>x.digest OR (x.digest='' AND s.stamp<>x.stamp) OR s.format<>x.f`, root)
 	return err
 }
 

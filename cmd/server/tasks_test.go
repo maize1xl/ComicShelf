@@ -35,6 +35,8 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 			t.Fatal(e)
 		}
 	}
+	_, cfgErr := p.Exec(ctx, `UPDATE nas_settings SET scan=scan||'{"mode":"standard","wait":0}'::jsonb`)
+	must(cfgErr)
 	var root, other string
 	must(p.QueryRow(ctx, `SELECT root_id::text FROM sources WHERE relative_path='Book'`).Scan(&root))
 	must(p.QueryRow(ctx, `SELECT id::text FROM library_roots WHERE id<>$1::uuid LIMIT 1`, root).Scan(&other))
@@ -54,6 +56,11 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	if enqueue(root) != id {
 		t.Fatal("dedup failed")
 	}
+	check("POST", "/api/v1/tasks/"+id+"/pause", "{}", 204)
+	if j, err := a.claimScan(ctx); err != nil || j != nil {
+		t.Fatal("paused job claimed", err)
+	}
+	check("POST", "/api/v1/tasks/"+id+"/resume", "{}", 204)
 	id2 := enqueue(other)
 	check("POST", "/api/v1/tasks/"+id2+"/cancel", "{}", 202)
 	if state(id2) != "cancelled" {

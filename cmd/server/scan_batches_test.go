@@ -71,10 +71,63 @@ func testScanBatches(t *testing.T, p *pgxpool.Pool, check func(string, string, s
 	if b.Save(ctx, []scanner.Item{{Path: changed}}) == nil {
 		t.Fatal("stale batch accepted")
 	}
+	check("POST", "/api/v1/tasks/"+next.ID+"/pause", "{}", 204)
+	if j, e := a.claimScan(ctx); e != nil || j != nil {
+		t.Fatal("paused claim", e)
+	}
+	check("POST", "/api/v1/tasks/"+next.ID+"/resume", "{}", 204)
+	next, err = a.claimScan(ctx)
+	must(err)
+	if next == nil {
+		t.Fatal("resume failed")
+	}
 	a.executeScan(ctx, next)
 	var reused, pages int
 	must(p.QueryRow(ctx, `SELECT (result->>'reused')::int,(result->>'pages')::int,(result->>'sources')::int,(SELECT count(*) FROM scan_checkpoints WHERE root_id=$1) FROM scan_tasks WHERE id=$2::uuid AND state='succeeded'`, job.Root, next.ID).Scan(&reused, &pages, &published, &staged))
 	if reused != 30 || pages != 35 || published != 34 || staged != 0 {
 		t.Fatalf("unexpected resumed counts reuse=%d pages=%d sources=%d staged=%d", reused, pages, published, staged)
 	}
+	// New pages are published before hashing. Filling the digest leaves media versions intact.
+	must(os.WriteFile(filepath.Join(dir, changed, "3.jpg"), []byte("third"), 0600))
+	scan := func(mode string) {
+		check("POST", "/api/v1/libraries/"+root+"/scan", "{}", 202)
+		j, e := a.claimScan(ctx)
+		must(e)
+		if j == nil || j.Path != dir {
+			t.Fatal("missing job")
+		}
+		j.Options.Mode = mode
+		a.executeScan(ctx, j)
+	}
+	scan("quick")
+	var version, after int64
+	var hash string
+	read := func(dest *int64) {
+		must(p.QueryRow(ctx, `SELECT media_version,digest FROM sources WHERE root_id=$1 AND relative_path=$2 AND page_count=3`, job.Root, changed).Scan(dest, &hash))
+	}
+	read(&version)
+	if hash != "" {
+		t.Fatal("quick scan hashed")
+	}
+	for i := 0; i < 100 && hash == ""; i++ {
+		if !a.fillDigest(ctx) {
+			break
+		}
+		read(&after)
+	}
+	if len(hash) != 64 || version != after {
+		t.Fatal("missing or invalid background digest", hash, version, after)
+	}
+	scan("standard")
+	read(&after)
+	if version != after {
+		t.Fatal("hash refill invalidated progress")
+	}
+	scan("deep")
+	var bad bool
+	must(p.QueryRow(ctx, `SELECT issue<>'' FROM sources WHERE root_id=$1 AND relative_path=$2`, job.Root, changed).Scan(&bad))
+	if !bad {
+		t.Fatal("corrupt page missed")
+	}
+
 }

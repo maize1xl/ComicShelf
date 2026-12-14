@@ -127,6 +127,19 @@ type BatchStore interface {
 	ReadBytes(int)
 }
 
+type BatchOptions struct {
+	Quick, Deep bool
+	Count       int
+	Bytes       int64
+	Volume      func(int64, int64)
+	Throttle    func(context.Context, int) error
+	Verified    func()
+}
+type batchOptionsKey struct{}
+
+func WithBatchOptions(ctx context.Context, o BatchOptions) context.Context {
+	return context.WithValue(ctx, batchOptionsKey{}, o)
+}
 func IndexBatches(ctx context.Context, dir string, store BatchStore, report func(files, sources, total int)) error {
 	_, err := index(ctx, dir, nil, true, store, report)
 	return err
@@ -212,12 +225,22 @@ func index(ctx context.Context, dir string, prior map[string]Item, hashing bool,
 	if report != nil {
 		report(files, 0, total)
 	}
+	o, _ := ctx.Value(batchOptionsKey{}).(BatchOptions)
+	if o.Count < 1 {
+		o.Count = 32
+	}
+	if o.Bytes < 1 {
+		o.Bytes = 1 << 30
+	}
+	if o.Quick {
+		hashing = false
+	}
 	reader := hashReader{store: store}
 	parse := func(c candidate) error {
 		p, sig := c.path, c.sig
 		old := prior[p]
 		item := old
-		if old.Stamp == sig && old.Digest != "" && old.Issue == "" {
+		if !o.Deep && old.Stamp == sig && (old.Digest != "" || o.Quick) && old.Issue == "" {
 			item.Reused = true
 		} else {
 			f, err := root.Open(filepath.FromSlash(p))
@@ -253,7 +276,7 @@ func index(ctx context.Context, dir string, prior map[string]Item, hashing bool,
 			fmt.Fprintf(h, "%d:%s:%s;", len(n), n, stamps[path.Join(p, n)])
 		}
 		v.Stamp = fmt.Sprintf("%x", h.Sum(nil))
-		if old := prior[p]; old.Stamp == v.Stamp && old.Digest != "" {
+		if old := prior[p]; !o.Deep && old.Stamp == v.Stamp && (old.Digest != "" || o.Quick) {
 			v.Digest = old.Digest
 			v.Reused = true
 		} else if hashing {
@@ -270,6 +293,13 @@ func index(ctx context.Context, dir string, prior map[string]Item, hashing bool,
 	for p, size := range folderBytes {
 		pending = append(pending, candidate{path: p, size: size})
 	}
+	var volume, processed int64
+	for _, v := range pending {
+		volume += v.size
+	}
+	if o.Volume != nil {
+		o.Volume(volume, 0)
+	}
 	// Keep result metadata bounded per batch. A single large source stays intact.
 	for first := 0; first < total; {
 		if err := ctx.Err(); err != nil {
@@ -278,7 +308,7 @@ func index(ctx context.Context, dir string, prior map[string]Item, hashing bool,
 		paths := make([]string, 0, 32)
 		var size int64
 		for _, c := range pending[first:] {
-			if len(paths) == 32 || len(paths) > 0 && c.size > (1<<30)-size {
+			if len(paths) == o.Count || len(paths) > 0 && c.size > o.Bytes-size {
 				break
 			}
 			paths = append(paths, c.path)
@@ -302,6 +332,38 @@ func index(ctx context.Context, dir string, prior map[string]Item, hashing bool,
 			}
 			if err != nil {
 				return nil, err
+			}
+			v := &items[len(items)-1]
+			if o.Deep && v.Issue == "" {
+				for page := 0; page < v.Count; page++ {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					var issue error
+					if v.Format == "EPUB" {
+						_, issue = ReadDocument(dir, v.Path, v.Entries[page])
+					} else {
+						entry := fmt.Sprint(page + 1)
+						if v.Format != "PDF" {
+							entry = v.Entries[page]
+						}
+						_, issue = RenderWithEncoding(ctx, dir, v.Path, v.Format, entry, Spec{360, 540, 85}, v.Encoding)
+					}
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					if issue != nil {
+						v.Issue = fmt.Sprintf("第 %d 页读取或渲染失败，请复核文件和渲染环境", page+1)
+						break
+					}
+					if o.Verified != nil {
+						o.Verified()
+					}
+				}
+			}
+			processed += pending[first+i].size
+			if o.Volume != nil {
+				o.Volume(volume, processed)
 			}
 			if report != nil {
 				report(files, first+i+1, total)
