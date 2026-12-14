@@ -81,6 +81,9 @@ func (a api) coverHandler() gin.HandlerFunc {
 		c.Header("ETag", etag)
 		c.Header("Cache-Control", "private, no-cache")
 		c.Header("Vary", "Authorization, Cookie")
+		if strings.HasPrefix(c.FullPath(), "/komga/") {
+			c.Header("Vary", "Authorization, Cookie, X-Auth-Token")
+		}
 		for _, candidate := range strings.Split(c.GetHeader("If-None-Match"), ",") {
 			candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
 			if candidate == etag || candidate == "*" {

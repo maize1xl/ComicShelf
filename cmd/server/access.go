@@ -55,6 +55,9 @@ func (a api) authenticate(c *gin.Context) {
 	if failed(c, e) {
 		return
 	}
+	a.loadPrincipal(c, u, role, name)
+}
+func (a api) loadPrincipal(c *gin.Context, u db.AdminRow, role, name string) {
 	c.Set("admin", u)
 	c.Set("role", role)
 	c.Set("display_name", name)
