@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -213,7 +214,7 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stderr, &liveLogs), nil)))
 	if err := run(); err != nil {
 		slog.Error("启动失败", "error", err)
 		os.Exit(1)

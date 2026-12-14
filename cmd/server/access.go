@@ -112,7 +112,7 @@ func (a api) authorize(c *gin.Context) {
 		fail(c, 403, "需要管理员登录")
 		return
 	}
-	adminOnly := strings.HasPrefix(path, "/classification/") || path == "/operations" || path == "/cache" || strings.HasPrefix(path, "/cache/") || strings.HasPrefix(path, "/pt/") && !ptPublic || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || strings.HasPrefix(path, "/settings/") || path == "/history" || path == "/directories" || path == "/libraries" && write
+	adminOnly := strings.HasPrefix(path, "/classification/") || path == "/operations" || path == "/operations/logs" || path == "/cache" || strings.HasPrefix(path, "/cache/") || strings.HasPrefix(path, "/pt/") && !ptPublic || path == "/integrations" || strings.HasPrefix(path, "/users") || strings.HasPrefix(path, "/security") || strings.HasPrefix(path, "/sso") || path == "/settings" || strings.HasPrefix(path, "/settings/") || path == "/history" || path == "/directories" || path == "/libraries" && write
 	if adminOnly && role != "admin" {
 		fail(c, 403, "需要系统管理员权限")
 		return

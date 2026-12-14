@@ -230,6 +230,7 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	check("GET", "/api/v1/security/events?kind=tasks", "", 200)
 	check("GET", "/api/v1/security/events?before=bad", "", 400)
 	check("GET", "/api/v1/management", "", 200)
+	check("GET", "/api/v1/operations/logs", "", 200)
 	check("GET", "/api/v1/tasks?state=failed&page=1", "", 200)
 	check("GET", "/api/v1/tasks?state=invalid", "", 400)
 	check("GET", "/api/v1/tasks?root=bad", "", 400)

@@ -167,6 +167,7 @@ func routerWithCache(pool *pgxpool.Pool, key string, backend imageBackend) http.
 			c.JSON(200, h)
 		}
 	})
+	admin.GET("/operations/logs", liveLogs.serve)
 	a.libraries(admin)
 	a.mountMCP(r)
 	spec := openAPISpec(r.Routes())
