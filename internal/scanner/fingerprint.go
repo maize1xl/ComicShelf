@@ -15,7 +15,14 @@ import (
 func stamp(info fs.FileInfo) string {
 	return fmt.Sprintf("%d/%d", info.Size(), info.ModTime().UnixNano())
 }
-func hashFile(ctx context.Context, f *os.File, h hash.Hash, expected string) error {
+
+// One buffer per serial scan, shared by all files including image folders.
+type hashReader struct {
+	buf   [128 << 10]byte
+	store BatchStore
+}
+
+func (r *hashReader) hashFile(ctx context.Context, f *os.File, h hash.Hash, expected string) error {
 	before, e := f.Stat()
 	if e != nil {
 		return e
@@ -27,13 +34,15 @@ func hashFile(ctx context.Context, f *os.File, h hash.Hash, expected string) err
 		return e
 	}
 	fmt.Fprintf(h, "%d:", before.Size())
-	buf := make([]byte, 128<<10)
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		n, e := f.Read(buf)
-		h.Write(buf[:n])
+		n, e := f.Read(r.buf[:])
+		h.Write(r.buf[:n])
+		if n > 0 && r.store != nil {
+			r.store.ReadBytes(n)
+		}
 		if e == io.EOF {
 			break
 		}
@@ -50,7 +59,7 @@ func hashFile(ctx context.Context, f *os.File, h hash.Hash, expected string) err
 	}
 	return nil
 }
-func folderHash(ctx context.Context, root *os.Root, v *Item, stamps map[string]string) error {
+func (r *hashReader) folderHash(ctx context.Context, root *os.Root, v *Item, stamps map[string]string) error {
 	h := sha256.New()
 	for _, name := range v.Entries {
 		p := path.Join(v.Path, name)
@@ -59,7 +68,7 @@ func folderHash(ctx context.Context, root *os.Root, v *Item, stamps map[string]s
 			return e
 		}
 		fmt.Fprintf(h, "%d:%s", len(name), name)
-		e = hashFile(ctx, f, h, stamps[p])
+		e = r.hashFile(ctx, f, h, stamps[p])
 		f.Close()
 		if e != nil {
 			return e

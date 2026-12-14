@@ -142,7 +142,9 @@ func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, 
 		if status == "ready" {
 			return
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			status, note = "failed", "连续 30 分钟没有扫描进展，可重试并复用已保存的批次"
+		} else if errors.Is(ctx.Err(), context.Canceled) {
 			status, note = "cancelled", "扫描中断或已取消，保留上次索引"
 		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			note = "扫描超时，保留上次索引"
@@ -159,13 +161,13 @@ func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, 
 		status, note = "offline", scanAccessNote(e)
 		return
 	}
-	prior, e := a.previous(ctx, id)
+	batches := &scanBatches{api: a, job: j, progress: progress}
+	e := scanner.IndexBatches(ctx, dir, batches, progress.update)
 	if e != nil {
-		note = "读取已有索引失败，请检查数据库连接"
-		return
-	}
-	items, e := scanner.IndexWithProgress(ctx, dir, prior, true, progress.update)
-	if e != nil {
+		if errors.Is(e, errScanCheckpoint) {
+			note = "无法读取或保存扫描批次，请检查数据库连接和任务状态"
+			return
+		}
 		var pathErr *os.PathError
 		if errors.As(e, &pathErr) || errors.Is(e, fs.ErrPermission) {
 			status, note = "offline", scanAccessNote(e)
@@ -174,7 +176,7 @@ func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, 
 		}
 		return
 	}
-	if len(items) == 0 {
+	if batches.saved == 0 {
 		status, note = "empty", "未发现支持的漫画文件，保留上次索引"
 		return
 	}
@@ -183,30 +185,14 @@ func (a api) runScan(ctx context.Context, j *scanClaim, progress *scanProgress, 
 		note = "任务已取消或无法续期，保留上次索引"
 		return
 	}
-	log.Info("资源库扫描解析完成，开始提交索引", "sources", len(items))
-	if e = a.storeScan(ctx, id, token, items); e != nil {
+	log.Info("资源库扫描解析完成，开始提交索引", "sources", batches.saved, "batches", progress.batches.Load())
+	if e = a.storeScan(ctx, id, token, batches.saved); e != nil {
 		note = "索引提交失败，保留上次索引"
 		return
 	}
 	status = "ready"
 }
-func (a api) previous(ctx context.Context, id pgtype.UUID) (map[string]scanner.Item, error) {
-	rows, e := a.pool.Query(ctx, `SELECT relative_path,format,page_count,entries,issue,stamp,digest,embedded,encoding_hint FROM sources WHERE root_id=$1 AND NOT missing`, id)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	m := map[string]scanner.Item{}
-	for rows.Next() {
-		var x scanner.Item
-		if e := rows.Scan(&x.Path, &x.Format, &x.Count, &x.Entries, &x.Issue, &x.Stamp, &x.Digest, &x.Embedded, &x.Encoding); e != nil {
-			return nil, e
-		}
-		m[x.Path] = x
-	}
-	return m, rows.Err()
-}
-func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items []scanner.Item) error {
+func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, expected int) error {
 	tx, e := a.pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -215,17 +201,16 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	// Lock the durable task before its root. Cancel and recovery use the same order.
 	var taskID string
 	e = tx.QueryRow(ctx, `SELECT id::text FROM scan_tasks WHERE root_id=$1 AND lease_token=$2::uuid FOR UPDATE`, id, token).Scan(&taskID)
-	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	if e != nil {
 		return e
 	}
-	if taskID != "" {
-		var valid bool
-		if e = tx.QueryRow(ctx, `SELECT state='running' AND NOT cancel_requested AND lease_until>clock_timestamp() FROM scan_tasks WHERE id=$1::uuid`, taskID).Scan(&valid); e != nil {
-			return e
-		}
-		if !valid {
-			return errors.New("task lease lost or cancelled")
-		}
+	// The row lock blocks the heartbeat during publication. Extend only inside this transaction.
+	lease, err := tx.Exec(ctx, `UPDATE scan_tasks SET lease_until=clock_timestamp()+interval '10 minutes' WHERE id=$1::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, taskID)
+	if err != nil {
+		return err
+	}
+	if lease.RowsAffected() != 1 {
+		return errors.New("task lease lost or cancelled")
 	}
 	if e = shelfLock(ctx, tx); e != nil {
 		return e
@@ -241,14 +226,14 @@ func (a api) storeScan(ctx context.Context, id pgtype.UUID, token string, items 
 	if e != nil {
 		return e
 	}
-	_, e = tx.CopyFrom(ctx, pgx.Identifier{"scan_stage"}, []string{"p", "f", "n", "entries", "issue", "stamp", "digest", "embedded", "reused"}, pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
-		v := items[i]
-		if v.Entries == nil {
-			v.Entries = []string{}
-		}
-		return []any{v.Path, v.Format, v.Count, v.Entries, v.Issue, v.Stamp, v.Digest, v.Embedded, v.Reused}, nil
-	}))
+	tag, e = tx.Exec(ctx, `INSERT INTO scan_stage SELECT p,f,n,entries,issue,stamp,digest,embedded,reused FROM scan_checkpoints WHERE root_id=$1 AND scan_token=$2::uuid`, id, token)
 	if e != nil {
+		return e
+	}
+	if expected <= 0 || tag.RowsAffected() != int64(expected) {
+		return errors.New("incomplete scan batches")
+	}
+	if _, e = tx.Exec(ctx, `DELETE FROM scan_checkpoints WHERE root_id=$1`, id); e != nil {
 		return e
 	}
 	_, e = tx.Exec(ctx, `UPDATE shelf_series t SET updated_at=now(),revision=revision+1 WHERE EXISTS(SELECT FROM shelf_editions e JOIN shelf_books b ON b.edition_id=e.id JOIN sources s ON s.book_id=b.id LEFT JOIN scan_stage x ON x.p=s.relative_path WHERE e.series_id=t.id AND s.root_id=$1 AND (x.p IS NULL AND NOT s.missing OR x.p IS NOT NULL AND (s.stamp,s.digest,s.issue,s.missing) IS DISTINCT FROM (x.stamp,x.digest,x.issue,false)))`, id)

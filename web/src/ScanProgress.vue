@@ -1,6 +1,9 @@
 <script lang="ts">
 export type ScanSnapshot = {
   files?: number;
+  batches?: number;
+  saved?: number;
+  hashed_bytes?: number;
   processed?: number;
   total_sources?: number;
   elapsed_seconds?: number;
@@ -38,6 +41,8 @@ const elapsed = computed(() => {
     </div>
     <div v-if="snapshot?.files != null" class="scan-line details">
       <span>已检查 {{ snapshot.files.toLocaleString() }} 个文件</span>
+      <span v-if="snapshot.batches">已保存 {{ snapshot.batches }} 批 · {{ snapshot.saved }} 个来源</span>
+      <span v-if="snapshot.hashed_bytes">已校验 {{ snapshot.hashed_bytes >= 1073741824 ? `${(snapshot.hashed_bytes / 1073741824).toFixed(2)} GiB` : `${(snapshot.hashed_bytes / 1048576).toFixed(1)} MiB` }}</span>
       <span>耗时 {{ elapsed }}</span>
     </div>
   </div>

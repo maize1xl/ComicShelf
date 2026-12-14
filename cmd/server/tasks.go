@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -367,7 +368,8 @@ func (a api) claimScan(ctx context.Context) (*scanClaim, error) {
 }
 
 type scanProgress struct {
-	files, sources, total atomic.Int64
+	write                                         sync.Mutex
+	files, sources, total, batches, saved, hashed atomic.Int64
 }
 
 func (p *scanProgress) update(files, sources, total int) {
@@ -377,16 +379,19 @@ func (p *scanProgress) update(files, sources, total int) {
 }
 
 func (a api) refreshScan(ctx context.Context, j *scanClaim, p *scanProgress, log *slog.Logger, elapsed time.Duration, report bool) bool {
+	p.write.Lock()
+	defer p.write.Unlock()
 	sources, total, files := p.sources.Load(), p.total.Load(), p.files.Load()
+	batches, saved := p.batches.Load(), p.saved.Load()
 	if report {
-		log.Info("资源库扫描进度", "files", files, "sources", sources, "total_sources", total, "elapsed_ms", elapsed.Milliseconds())
+		log.Info("资源库扫描进度", "files", files, "sources", sources, "total_sources", total, "batches", batches, "saved", saved, "hashed_bytes", p.hashed.Load(), "elapsed_ms", elapsed.Milliseconds())
 	}
 	note := fmt.Sprintf("已检查 %d 个文件，已解析 %d 个来源，耗时 %d 秒", files, sources, int(elapsed.Seconds()))
 	h, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	tag, err := a.pool.Exec(h, `UPDATE scan_tasks SET lease_until=now()+interval '30 seconds',note=$3,
- result=jsonb_build_object('files',$4::bigint,'processed',$5::bigint,'total_sources',$6::bigint,'elapsed_seconds',$7::bigint)
- WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, j.ID, j.Token, note, files, sources, total, int64(elapsed/time.Second))
+ result=jsonb_build_object('files',$4::bigint,'processed',$5::bigint,'total_sources',$6::bigint,'elapsed_seconds',$7::bigint,'batches',$8::bigint,'saved',$9::bigint,'hashed_bytes',$10::bigint)
+ WHERE id=$1::uuid AND lease_token=$2::uuid AND state='running' AND NOT cancel_requested AND lease_until>clock_timestamp()`, j.ID, j.Token, note, files, sources, total, int64(elapsed/time.Second), batches, saved, p.hashed.Load())
 	if err != nil {
 		if ctx.Err() != nil {
 			return false
@@ -406,7 +411,8 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 	log := slog.With("task_id", j.ID, "root_id", j.Root.String(), "trigger", j.Trigger, "attempt", j.Attempt)
 	log.Info("开始扫描资源库")
 	var progress scanProgress
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	ctx, stopScan := context.WithCancelCause(parent)
+	cancel := func() { stopScan(context.Canceled) }
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
@@ -414,11 +420,20 @@ func (a api) executeScan(parent context.Context, j *scanClaim) {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		nextLog := start.Add(10 * time.Second)
+		lastChange := start
+		var last int64
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-tick.C:
+				current := progress.files.Load() + progress.sources.Load() + progress.total.Load() + progress.saved.Load() + progress.hashed.Load()
+				if current != last {
+					last, lastChange = current, now
+				} else if now.Sub(lastChange) >= 30*time.Minute {
+					stopScan(context.DeadlineExceeded)
+					return
+				}
 				if !a.refreshScan(ctx, j, &progress, log, now.Sub(start), !now.Before(nextLog)) {
 					cancel()
 					return

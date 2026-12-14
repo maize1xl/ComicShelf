@@ -78,7 +78,7 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	if job == nil || job.Token == old.Token {
 		t.Fatal("lease not fenced")
 	}
-	if a.storeScan(ctx, old.Root, old.Token, nil) == nil {
+	if a.storeScan(ctx, old.Root, old.Token, 1) == nil {
 		t.Fatal("stale worker committed")
 	}
 	var logs bytes.Buffer
@@ -106,7 +106,7 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 	if a.refreshScan(ctx, job, &progress, logger, 11*time.Second, false) {
 		t.Fatal("renewed a cancelled task")
 	}
-	if a.storeScan(ctx, job.Root, job.Token, nil) == nil {
+	if a.storeScan(ctx, job.Root, job.Token, 1) == nil {
 		t.Fatal("cancelled worker committed")
 	}
 	a.executeScan(ctx, job)
@@ -223,6 +223,7 @@ func testTasks(t *testing.T, p *pgxpool.Pool, check func(string, string, string,
 		t.Fatal("scheduled execution")
 	}
 	check("PUT", "/api/v1/schedules/"+root, `{"enabled":false,"interval_minutes":60,"revision":3}`, 204)
+	t.Run("scan_batches", func(t *testing.T) { testScanBatches(t, p, check) })
 	t.Run("missing_sources", func(t *testing.T) { testMissingSources(t, p, check) })
 	t.Run("watch", func(t *testing.T) { testWatch(t, p, check) })
 	enqueue(root) // Intentionally leave a queued job to verify persistence after reopening the pool.
