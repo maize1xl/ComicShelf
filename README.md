@@ -413,14 +413,14 @@ go vet ./...
 
 设置 `COMICSHELF_TEST_URL` 可运行 PostgreSQL 集成测试，测试会创建、删除独立 schema。**使用专用测试数据库及具备创建 schema 权限的账号，不要指向生产数据库。** 未设置时数据库集成用例会跳过。`COMICSHELF_TEST_REDIS_URL` 用于独立、可丢弃的 Redis 测试库；测试会写入缓存并切换 ComicShelf 缓存代次，不要指向正在使用的 Redis 逻辑库。CI 会创建 PostgreSQL 和 Redis 服务运行两类集成测试。
 
-[GitHub Actions 工作流](.github/workflows/docker.yml) 在推送 `main` 或提交 PR 时执行测试和双架构镜像构建，默认不推送 Docker Hub。发布步骤：
+[GitHub Actions 工作流](.github/workflows/docker.yml) 对 PR 只执行测试和双架构构建。合并到 `main` 后会重新测试，当前主线提交中的新版本通过检查后自动发布。
 
 1. 在 Docker Hub 准备 `comicshelf` 仓库与具有推送权限的访问令牌。
 2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN` 两个 Secrets。用户名是用于登录的账号，令牌不能写入源码或工作流明文。
-3. 在 **Actions → Test and Docker image → Run workflow** 中勾选 `publish`，填写 Docker Hub 用户或组织命名空间。
-4. 流程先通过测试，再构建并推送 `<namespace>/comicshelf:<版本>` 与 `latest`；版本读取自 `web/package.json`。在运行摘要中查看实际发布状态和镜像摘要。
-5. 镜像推送成功后，自动创建指向本次构建提交的 Git tag（例如 `v0.12.1`），并同步对应的 [GitHub Release](https://github.com/maize1xl/ComicShelf/releases)，包含镜像地址、双架构说明、摘要、拉取命令和构建记录。普通 push/PR 构建不会创建 tag 或 Release。
-6. 已有同名 tag 指向其他提交时，发布会在镜像构建推送前停止，请先递增版本号。相同提交重跑会更新 Release 的镜像信息区，保留其他手写说明，不移动已有 tag。带预发布后缀的版本会标为 prerelease。
+3. 默认使用小写的 GitHub 仓库所有者作为 Docker Hub 命名空间。如需指定其他用户或组织，可设置仓库变量 `DOCKERHUB_NAMESPACE`。版本来自 `web/package.json`。
+4. 推送 `main` 后，测试与双架构验证通过才会推送 `<namespace>/comicshelf:<版本>` 和 `latest`。推送成功后自动创建指向构建提交的 Git 标签和 [GitHub Release](https://github.com/maize1xl/ComicShelf/releases)，记录镜像摘要和拉取命令。带预发布后缀的版本会标为 prerelease。
+5. 如需手动运行，选择 **Actions → Test and Docker image → Run workflow**，选择 `main` 并勾选 `publish`，可选填命名空间。未勾选时仅测试和构建。
+6. 已有 Git 版本标签或 Docker Hub 版本镜像时只构建，不覆盖版本或 `latest`。如推送成功后同步 Release 失败，请在原运行中选择 **Re-run failed jobs** 仅重试失败任务。查询版本信息失败时停止发布。
 
 `main` 通过分支保护管理：修改走 Pull Request，合并前需通过 `test` 和 `image` 检查并与最新主分支保持同步，解决所有评审讨论；禁止强推和删除，管理员同样遵守。单人维护不强制额外审批。
 

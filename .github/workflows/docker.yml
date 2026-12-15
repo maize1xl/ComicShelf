@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       namespace:
-        description: Docker Hub user or organization (required when publishing)
+        description: Docker Hub namespace (defaults to DOCKERHUB_NAMESPACE or repository owner)
         type: string
         required: false
 
@@ -75,7 +75,7 @@ jobs:
         run: |
           go test ./... -count=1
           go vet ./...
-          node --test page-edge.test.mjs
+          node --test page-edge.test.mjs .github/publish.test.cjs
 
   smoke:
     needs: test
@@ -126,45 +126,27 @@ jobs:
     timeout-minutes: 60
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      image: ${{ steps.meta.outputs.image }}
+      publish: ${{ steps.meta.outputs.publish }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
-      - name: Read version and validate publishing configuration
+      - name: Decide whether to publish this version
         id: meta
-        env:
-          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
-          NAMESPACE: ${{ inputs.namespace }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          VERSION=$(node -p "require('./web/package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if [ "$PUBLISH" = "true" ]; then
-            if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ] || [ -z "$NAMESPACE" ]; then
-              echo 'Configure DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets and provide a Docker Hub namespace.' >&2
-              exit 1
-            fi
-            if ! [[ "$NAMESPACE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-              echo 'Invalid Docker Hub namespace.' >&2
-              exit 1
-            fi
-            echo "image=$NAMESPACE/comicshelf" >> "$GITHUB_OUTPUT"
-          else
-            echo 'image=comicshelf-build-check' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Check existing version tag before publishing
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: actions/github-script@v7
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+          NAMESPACE: ${{ inputs.namespace || vars.DOCKERHUB_NAMESPACE }}
         with:
           script: |
-            await require('./.github/release.cjs')({ github, context, core, mode: 'validate' });
+            const plan = await require('./.github/publish.cjs')({
+              github, context, core, version: require('./web/package.json').version,
+              namespace: process.env.NAMESPACE, publish: process.env.MANUAL_PUBLISH,
+            });
+            for (const [key, value] of Object.entries(plan)) core.setOutput(key, value);
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Log in to Docker Hub
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: steps.meta.outputs.publish == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -176,7 +158,7 @@ jobs:
           context: .
           target: release
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          push: ${{ steps.meta.outputs.publish == 'true' }}
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
             ${{ steps.meta.outputs.image }}:latest
@@ -192,7 +174,7 @@ jobs:
           IMAGE: ${{ steps.meta.outputs.image }}
           VERSION: ${{ steps.meta.outputs.version }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          PUBLISHED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          PUBLISHED: ${{ steps.meta.outputs.publish == 'true' }}
         run: |
           echo "Image: $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "Platforms: linux/amd64, linux/arm64" >> "$GITHUB_STEP_SUMMARY"
@@ -202,7 +184,7 @@ jobs:
   release:
     name: Sync GitHub Release
     needs: image
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: needs.image.outputs.publish == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -213,8 +195,10 @@ jobs:
         uses: actions/github-script@v7
         env:
           VERSION: ${{ needs.image.outputs.version }}
-          IMAGE: ${{ inputs.namespace }}/comicshelf
+          NAMESPACE: ${{ inputs.namespace || vars.DOCKERHUB_NAMESPACE }}
           DIGEST: ${{ needs.image.outputs.digest }}
         with:
           script: |
+            const owner = process.env.NAMESPACE || context.repo.owner.toLowerCase();
+            process.env.IMAGE = `${owner}/comicshelf`;
             await require('./.github/release.cjs')({ github, context, core });
