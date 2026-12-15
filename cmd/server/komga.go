@@ -127,6 +127,9 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 		}
 		switch c.FullPath() {
 		case "/komga/api/v1/login/set-cookie", "/komga/api/v2/users/me", "/komga/api/v1/users/me":
+			if c.Request.Method == http.MethodHead {
+				break
+			}
 			if basic {
 				token = rand.Text()
 				proof.until = time.Now().Add(12 * time.Hour)
@@ -144,12 +147,23 @@ func (k *komgaAuth) authenticate(a api) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// Reader apps often check a URL with HEAD before opening it. Reuse the GET
+// handler so permissions, missing resources and Content-Type stay identical.
+// net/http suppresses the response body on HEAD.
+type readerRoutes struct{ *gin.RouterGroup }
+
+func (g readerRoutes) GET(path string, handler gin.HandlerFunc) {
+	g.RouterGroup.GET(path, handler)
+	g.HEAD(path, handler)
+}
+
 func (a api) readerProtocols(r *gin.Engine) {
 	k := &komgaAuth{secret: []byte(rand.Text()), proofs: make(map[string]komgaProof), limit: rate.NewLimiter(2, 16)}
 	login := k.authenticate(a)
 	a.opdsReaders(r, login)
-	g := r.Group("/komga", login)
-	v := g.Group("/api/v1")
+	g := readerRoutes{r.Group("/komga", login)}
+	v := readerRoutes{g.Group("/api/v1")}
 	me := func(c *gin.Context) {
 		u := c.MustGet("admin").(db.AdminRow)
 		roots, _ := c.Get("roots")
@@ -157,9 +171,14 @@ func (a api) readerProtocols(r *gin.Engine) {
 	}
 	g.GET("/api/v2/users/me", me)
 	v.GET("/users/me", me)
-	g.GET("/actuator/info", func(c *gin.Context) { c.JSON(200, gin.H{"build": gin.H{"name": "ComicShelf", "version": appVersion}}) })
+	info := func(c *gin.Context) { c.JSON(200, gin.H{"build": gin.H{"name": "ComicShelf", "version": appVersion}}) }
+	g.GET("", info)
+	g.GET("/", info)
+	g.GET("/actuator/info", info)
+	g.GET("/actuator/health", func(c *gin.Context) { c.JSON(200, gin.H{"status": "UP"}) })
 	empty := func(c *gin.Context) { c.Status(204) }
 	v.GET("/login/set-cookie", empty)
+	v.POST("/login/set-cookie", empty)
 	g.POST("/api/logout", empty)
 	v.GET("/libraries", a.komgaLibraries)
 	v.GET("/libraries/:id", a.komgaLibraries)

@@ -68,6 +68,16 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	if call("GET", me, "", "", 401).Header().Get("WWW-Authenticate") == "" {
 		t.Fatal("missing challenge")
 	}
+	for _, path := range []string{"/komga", "/komga/", "/komga/actuator/info", "/komga/actuator/health", me, v + "libraries", b + "/pages/1"} {
+		call("HEAD", path, "", "", 401)
+		if call("HEAD", path, "", pass, 200).Header().Get("Set-Cookie") != "" {
+			t.Fatal("probe created a session")
+		}
+		call("GET", path, "", pass, 200)
+	}
+	call("POST", v+"login/set-cookie", "", "", 401)
+	token = call("POST", v+"login/set-cookie", "", pass, 204).Header().Get("X-Auth-Token")
+	call("GET", me, "", "cookie", 200)
 	call("GET", me, "", "bad-pass", 401)
 	call("GET", me, "", "web", 401)
 	token = call("GET", v+"login/set-cookie", "", pass, 204).Header().Get("X-Auth-Token")
@@ -103,6 +113,16 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	exec(`UPDATE nas_settings SET readers=readers||'{"atom":false}'`)
 	call("GET", opdsAtom, "", pass, 403)
 	call("GET", opdsJSON, "", pass, 200)
+	exec(`UPDATE nas_settings SET readers=readers||'{"atom":true,"json":false,"komga":false}'`)
+	call("HEAD", "/komga", "", pass, 403)
+	call("GET", "/komga/", "", pass, 403)
+	call("HEAD", opdsJSON, "", pass, 403)
+	atom := call("GET", opdsAtom+"?series="+series, "", pass, 200).Body.String()
+	if strings.Contains(atom, "/manifest") || !strings.Contains(atom, "{pageNumber}") {
+		t.Fatal("bad Atom-only links", atom)
+	}
+	call("GET", "/opds/books/"+book+"/manifest", "", pass, 403)
+	call("GET", "/opds/books/"+book+"/pages/0", "", pass, 200)
 	exec(`UPDATE nas_settings SET readers=DEFAULT`)
 	get(b + "/pages/0?zero_based=true")
 	get(b + "/pages/2")
@@ -160,6 +180,7 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	exec(`DELETE FROM user_library_access WHERE user_id=$1::uuid`, user)
 	for _, suffix := range []string{"/manifest", "/cover", "/pages/0", "/progression"} {
 		call("GET", "/opds/books/"+book+suffix, "", pass, 404)
+		call("HEAD", "/opds/books/"+book+suffix, "", pass, 404)
 	}
 	call("PUT", "/opds/books/"+book+"/progression", "{}", pass, 404)
 	call("GET", opdsJSON+"?series="+series, "", pass, 404)

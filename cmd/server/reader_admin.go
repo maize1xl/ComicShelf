@@ -103,7 +103,7 @@ func (a api) readerDevice(c *gin.Context, proof *komgaProof, session bool) bool 
 	protocol := "OPDS"
 	allowed := s.Atom
 	switch {
-	case strings.HasPrefix(p, "/komga/"):
+	case p == "/komga" || strings.HasPrefix(p, "/komga/"):
 		protocol = "Komga"
 		allowed = s.Komga
 	case p == opdsJSON || strings.HasSuffix(p, "/manifest"):
@@ -114,6 +114,7 @@ func (a api) readerDevice(c *gin.Context, proof *komgaProof, session bool) bool 
 		allowed = s.Atom && s.Download
 	}
 	c.Set("reader_download", s.Download)
+	c.Set("reader_divina", s.JSON)
 	if !enabled || !allowed {
 		fail(c, 403, "该阅读方式已停用")
 		return false

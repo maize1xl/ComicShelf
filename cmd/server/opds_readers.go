@@ -58,7 +58,7 @@ func (a api) opdsReaders(r *gin.Engine, login gin.HandlerFunc) {
 		c.Next()
 	})
 	a.opds(legacy)
-	g := r.Group("/opds", account)
+	g := readerRoutes{r.Group("/opds", account)}
 	for _, path := range []string{"/v1.2/catalog", "/v2/catalog", ""} {
 		g.GET(path, a.readerCatalog)
 	}
@@ -220,7 +220,12 @@ func (a api) readerCatalog(c *gin.Context) {
 			stream.Last = last
 			stream.Date = readAt.UTC().Format(time.RFC3339)
 		}
-		feed.Entries = append(feed.Entries, opdsEntry{ID: "urn:uuid:" + id, Title: title, Updated: stamp, Summary: summary, Stream: stream, Links: []opdsLink{{"http://opds-spec.org/image/thumbnail", "image/jpeg", prefix + "/cover?cs_static=cover"}, {"http://opds-spec.org/acquisition", divinaType, prefix + "/manifest"}, {opdsProgressRel, opdsProgressType, prefix + "/progression"}}})
+		links := []opdsLink{{"http://opds-spec.org/image/thumbnail", "image/jpeg", prefix + "/cover?cs_static=cover"}}
+		if c.GetBool("reader_divina") {
+			links = append(links, opdsLink{"http://opds-spec.org/acquisition", divinaType, prefix + "/manifest"})
+		}
+		links = append(links, opdsLink{opdsProgressRel, opdsProgressType, prefix + "/progression"})
+		feed.Entries = append(feed.Entries, opdsEntry{ID: "urn:uuid:" + id, Title: title, Updated: stamp, Summary: summary, Stream: stream, Links: links})
 	}
 	if failed(c, rows.Err()) {
 		return

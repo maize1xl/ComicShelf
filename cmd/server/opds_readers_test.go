@@ -16,6 +16,13 @@ func testOPDSReader(t *testing.T, call func(string, string, string, string, int)
 	get := func(path string) *httptest.ResponseRecorder { t.Helper(); return call("GET", path, "", pass, 200) }
 	prefix := "/opds/books/" + book
 	progression := prefix + "/progression"
+	for path, mime := range map[string]string{opdsAtom: opdsNav, opdsJSON: opdsJSONType, prefix + "/manifest": divinaType, prefix + "/pages/0?cs_static=page": "image/jpeg", prefix + "/cover": "image/jpeg"} {
+		call("HEAD", path, "", "", 401)
+		if got := call("HEAD", path, "", pass, 200).Header().Get("Content-Type"); got != mime {
+			t.Fatalf("HEAD %s: %s", path, got)
+		}
+	}
+	call("HEAD", prefix+"/pages/2", "", pass, 404)
 	for _, path := range []string{opdsAtom, opdsJSON, "/opds", "/api/v1/opds"} {
 		call("GET", path, "", "", 401)
 		call("GET", path, "", "wrong-password", 401)
