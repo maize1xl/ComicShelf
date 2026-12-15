@@ -65,6 +65,35 @@ func testKomga(t *testing.T, p *pgxpool.Pool, root, book, source, dir string, or
 	b := v + "books/" + book
 	s := v + "series/" + series
 	prog := b + "/read-progress"
+	settings := v + "client-settings/user"
+	const nonce = "0123456789abcdef0123456789abcdef"
+	const marker = "koharia.connection.verify.n" + nonce
+	payload := `{"` + marker + `":{"value":"` + nonce + `"}}`
+	call("GET", settings+"/list", "", "", 401)
+	call("PATCH", settings, payload, "", 401)
+	call("DELETE", settings, `["`+marker+`"]`, "", 401)
+	if call("GET", settings+"/list", "", pass, 200).Body.String() != "{}" {
+		t.Fatal("expected empty settings")
+	}
+	call("PATCH", settings, `{"webui.libraries":{"value":"bad"}}`, pass, 400)
+	call("PATCH", settings, payload, pass, 204)
+	if call("GET", settings+"/list", "", pass, 200).Body.String() != payload {
+		t.Fatal("Koharia verification failed")
+	}
+	call("DELETE", settings, `["`+marker+`"]`, pass, 204)
+	if call("GET", settings+"/list", "", pass, 200).Body.String() != "{}" {
+		t.Fatal("Koharia cleanup failed")
+	}
+	for _, path := range []string{"libraries?size=1", "genres", "publishers", "authors", "tags"} {
+		var items []json.RawMessage
+		must(json.Unmarshal(call("GET", v+path, "", pass, 200).Body.Bytes(), &items))
+		if items == nil {
+			t.Fatal(path)
+		}
+	}
+	if !strings.Contains(call("GET", v+"collections?unpaged=true", "", pass, 200).Body.String(), `"content":[]`) {
+		t.Fatal("collections wrapper")
+	}
 	if call("GET", me, "", "", 401).Header().Get("WWW-Authenticate") == "" {
 		t.Fatal("missing challenge")
 	}

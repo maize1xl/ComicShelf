@@ -215,6 +215,8 @@ Docker 会根据主机架构选择 `linux/amd64` 或 `linux/arm64` 镜像。长�
 | OPDS 1.2 Atom | `https://你的域名/opds/v1.2/catalog` | PSE 1.2，逐页加载 JPEG |
 | OPDS 2.0 JSON | `https://你的域名/opds/v2/catalog` | Readium Divina 漫画清单 |
 
+**Koharia** 选择「添加 Komga 服务器」，服务器地址填 `https://你的域名/komga`，选择账号密码并使用 ComicShelf 本地账号。无需手填 `/api`。首次配置建议只填一个可访问的地址。内外网双地址必须指向同一 ComicShelf 进程、同一账号，两者都保留 `/komga`。反向代理应转发 Authorization 请求头和 GET、PATCH、DELETE 方法。smanga 连接需要它自己的服务端接口，不能直接填写 ComicShelf 的 OPDS 地址。
+
 可按授权目录、作品、卷册浏览，或打开全部漫画和关键词搜索。在线阅读范围同 Komga，包含图片目录。不会重新打包、移动或修改源文件。只支持下载的客户端请使用上面的旧令牌入口，账号直连不授予原文件下载权限。
 
 网页、Komga 和 OPDS 共用单卷进度。PSE 的 `lastRead` 从 1 起算，取图页码从 0 起算。获取图片不会写入进度。支持 OPDS Progression 扩展的客户端可通过目录中的进度链接 GET 和 PUT 页码或阅读比例，旧时间戳返回 409。普通 OPDS 客户端和离线下载不会自动回传进度。

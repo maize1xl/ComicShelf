@@ -121,7 +121,7 @@ func (a api) readerDevice(c *gin.Context, proof *komgaProof, session bool) bool 
 	}
 	ua := c.Request.UserAgent()
 	label := "通用客户端"
-	for _, v := range []string{"Mihon", "TachiyomiSY", "Tachiyomi", "Panels", "Paperback", "KOReader", "Chunky", "Thorium", "Kavita", "OkHttp", "Mozilla"} {
+	for _, v := range []string{"Koharia", "Mihon", "TachiyomiSY", "Tachiyomi", "Panels", "Paperback", "KOReader", "Chunky", "Thorium", "Kavita", "OkHttp", "Mozilla"} {
 		if strings.Contains(strings.ToLower(ua), strings.ToLower(v)) {
 			label = v
 			break

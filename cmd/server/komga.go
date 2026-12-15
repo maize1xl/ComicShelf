@@ -180,6 +180,7 @@ func (a api) readerProtocols(r *gin.Engine) {
 	v.GET("/login/set-cookie", empty)
 	v.POST("/login/set-cookie", empty)
 	g.POST("/api/logout", empty)
+	a.komgaClientRoutes(v)
 	v.GET("/libraries", a.komgaLibraries)
 	v.GET("/libraries/:id", a.komgaLibraries)
 	for _, kind := range []string{"series", "books"} {
