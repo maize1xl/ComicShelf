@@ -3,7 +3,9 @@
 services:
   comicshelf:
     image: maize1xl/comicshelf:latest # 生产部署建议指定已发布的版本号
-    # 0.15.1 起可取消以下 user、cap_add 和 PUID/PGID 的注释，入口降权后才启动服务。
+    # 默认 10001:10001。可只配 user: "1026:100" 并保持 PUID/PGID 注释。
+    # 如需入口切换用户，同时启用下方 user、cap_add、PUID 和 PGID。
+    # 0.15.2 起 user 为 0:0 时未填写的 ID 默认 10001。PUID=0 会保留 root 权限，慎用。
     # user: "0:0"
     # cap_add: [SETUID, SETGID]
     environment:

@@ -107,6 +107,31 @@ jobs:
           load: true
           tags: comicshelf-smoke:local
           cache-from: type=gha
+      - name: Check NAS entrypoint identities and validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_user() {
+            local expected=$1 output
+            shift
+            output=$(docker run --rm --platform linux/${{ matrix.arch }} --cap-drop ALL \
+              --security-opt no-new-privileges "$@" comicshelf-smoke:local --version 2>&1) || { echo "$output"; return 1; }
+            echo "$output"
+            grep -Fxq "ComicShelf: running as $expected" <<< "$output"
+            grep -Fq "ComicShelf $(node -p 'require("./web/package.json").version')" <<< "$output"
+            if [[ $expected == 0:* ]]; then grep -Fq 'explicitly running as root' <<< "$output"; fi
+          }
+          launcher=(--user 0:0 --cap-add SETUID --cap-add SETGID)
+          check_user 10001:10001
+          check_user 10001:10001 "${launcher[@]}"
+          check_user 1026:100 "${launcher[@]}" -e PUID=1026 -e PGID=100
+          check_user 1026:0 "${launcher[@]}" -e PUID=1026 -e PGID=0
+          check_user 0:0 --user 0:0 -e PUID=0 -e PGID=0
+          check_user 1026:100 --user 1026:100
+          rc=0
+          output=$(docker run --rm --platform linux/${{ matrix.arch }} -e PGID=bad comicshelf-smoke:local --version 2>&1) || rc=$?
+          test "$rc" = 64
+          grep -Fq 'PGID must be' <<< "$output"
       - name: Verify database upgrades, UI and offline OCR in the release image
         run: |
           set -euo pipefail

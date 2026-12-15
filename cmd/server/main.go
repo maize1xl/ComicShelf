@@ -21,7 +21,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const appVersion = "0.15.1"
+const appVersion = "0.15.2"
 const schemaVersion = 30
 const migrationLock int64 = 318704011
 
